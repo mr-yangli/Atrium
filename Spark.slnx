@@ -5,6 +5,7 @@
   <Project Path="src/Spark.ObjectMapping/Spark.ObjectMapping.csproj" />
   <Project Path="src/Spark.ObjectMapping.Mapperly/Spark.ObjectMapping.Mapperly.csproj" />
   <Project Path="src/Spark.AspNetCore/Spark.AspNetCore.csproj" />
+  <Project Path="src/Spark.Security/Spark.Security.csproj" />
   <Project Path="src/Spark.AspNetCore.Crypto/Spark.AspNetCore.Crypto.csproj" />
   <Project Path="src/Spark.AspNetCore.Scalar/Spark.AspNetCore.Scalar.csproj" />
   <Project Path="tests/Spark.Core.Tests/Spark.Core.Tests.csproj" />

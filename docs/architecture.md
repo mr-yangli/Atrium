@@ -568,11 +568,11 @@ if (app.Environment.IsDevelopment())
 
 当前用户上下文的归属与数据来源分开定义：
 
-- `ICurrentUser` 契约放在 `Spark.Security`，提供请求/执行上下文中的稳定身份信息，例如 `Id`、`IsAuthenticated`、用户名标识、角色/声明读取能力；它是当前执行主体的快照，不负责查询用户数据库。
-- ASP.NET Core 集成从已认证的 `ClaimsPrincipal` 提供 request-scoped 实现；JWT Bearer 验证成功后 principal 才可信。未认证请求返回匿名/未认证上下文，不能根据请求体或任意 header 伪造用户 ID。
+- `Spark.Security` 提供 `ICurrentUser` 与 `SparkSecurityModule`，以匿名身份作为安全默认值；契约暴露稳定 `Id`、`UserName`、认证状态及角色/声明查询，不负责查询用户数据库。
+- `SparkAspNetCoreModule` 将当前用户实现替换为 scoped `HttpContextCurrentUser`，只读取当前 `ClaimsPrincipal` 中通过认证的 identities；未认证 identity 上的 claims 及任意 request header 不会成为可信用户 ID。JWT Bearer 验证成功后 principal 才可信。
 - 用户档案（显示名、邮箱、状态等）和用户/角色的权威记录归 `Spark.Identity`；确需最新档案时通过 Identity/Application 查询，不把所有档案字段塞入 JWT 或每次解析 `ICurrentUser` 时隐式查库。
 - `ICurrentTenant` 独立归 `Spark.MultiTenancy`；tenant claim 可作为租户选择/一致性校验输入，但最终租户仍由已验证的租户解析流程确定。
-- 后台 job/消息没有 `HttpContext`，执行 scope 必须显式设置系统主体或经授权的发起用户上下文及 tenant context；任务结束时随 scope 一并销毁，不能沿用上一个请求的 ambient user。
+- 后台 job/消息没有 `HttpContext`，当前 HTTP accessor 会返回匿名身份；job 的显式系统主体/发起用户上下文注入仍需随后台作业执行 scope 实现，不能沿用上一个请求的 ambient user。
 
 外部 OIDC/社交登录可作为后续认证 provider 扩展，不要求本次 v1 依赖 Identity 或实现完整 OAuth Authorization Server。
 

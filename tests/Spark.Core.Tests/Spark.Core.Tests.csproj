@@ -25,5 +25,6 @@
     <ProjectReference Include="..\..\src\Spark.AspNetCore\Spark.AspNetCore.csproj" />
     <ProjectReference Include="..\..\src\Spark.AspNetCore.Crypto\Spark.AspNetCore.Crypto.csproj" />
     <ProjectReference Include="..\..\src\Spark.AspNetCore.Scalar\Spark.AspNetCore.Scalar.csproj" />
+    <ProjectReference Include="..\..\src\Spark.Security\Spark.Security.csproj" />
   </ItemGroup>
 </Project>

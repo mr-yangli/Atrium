@@ -26,9 +26,10 @@
 
 ## Phase 3 — 安全、身份、授权与多租户
 
+- [x] 建立 `Spark.Security` 的 `ICurrentUser` 契约、匿名默认值及只读取已认证 claims 的 ASP.NET Core scoped 实现。
 - [ ] 实现用户、角色、权限和 refresh token 数据模型及服务。
 - [ ] 实现 JWT Bearer 接入、自定义 token 签发与 refresh token 生命周期。
-- [ ] 实现当前用户、权限策略和资源授权。
+- [ ] 实现权限策略、资源授权及后台作业显式执行主体上下文。
 - [ ] 实现租户解析、验证、上下文及共享库/独立库路由策略。
 - [ ] 覆盖跨租户读取、写入、批量操作和原生 SQL 等隔离边界测试。
 

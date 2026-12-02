@@ -9,6 +9,7 @@
     <ProjectReference Include="..\Spark.Generators\Spark.Generators.csproj" ReferenceOutputAssembly="false">
       <PrivateAssets>all</PrivateAssets>
     </ProjectReference>
+    <ProjectReference Include="..\Spark.Security\Spark.Security.csproj" />
     <ProjectReference Include="..\Spark.Validation\Spark.Validation.csproj" />
   </ItemGroup>
   <Target Name="IncludeSparkGeneratorsInPackage" BeforeTargets="_GetPackageFiles">
