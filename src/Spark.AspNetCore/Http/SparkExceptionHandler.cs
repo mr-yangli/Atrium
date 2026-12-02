@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Spark.Validation;
 
 namespace Spark.AspNetCore.Http;
 
@@ -14,6 +15,21 @@ public sealed class SparkExceptionHandler(ILogger<SparkExceptionHandler> logger)
         if (httpContext.Response.HasStarted)
         {
             return false;
+        }
+
+        if (exception is SparkValidationException validationException)
+        {
+            httpContext.Response.Clear();
+            httpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await httpContext.Response.WriteAsJsonAsync(
+                new SparkApiEnvelope<IReadOnlyList<SparkValidationError>>(
+                    false,
+                    SparkValidationException.ErrorCode,
+                    SparkValidationException.PublicMessage,
+                    validationException.Errors,
+                    httpContext.TraceIdentifier),
+                cancellationToken).ConfigureAwait(false);
+            return true;
         }
 
         logger.LogError(

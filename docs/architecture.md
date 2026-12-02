@@ -425,7 +425,7 @@ QuickSql 普通 `AddQuickSqlOrm` 使用运行时实体注册表；`AddQuickSqlOr
 3. **领域不变量**：聚合在创建/变更时自行维护业务状态合法性；不能只依赖 HTTP 验证器，因为同一用例也可能由 job 或消息调用。
 4. **持久化契约校验**：QuickSql 的实体契约/生成验证用于实体元数据和数据写入形状等约束，不等于应用请求 DTO 的完整业务验证，也不能取代领域不变量。
 
-框架提供统一验证抽象和执行管线。简单静态规则可由编译期生成校验器；跨字段或依赖服务的规则通过有类型的自定义 validator 实现。第三方验证库可做可选适配器，不应成为 Core/Domain 的强制依赖。验证错误映射到统一 400 envelope，未知异常仍由异常处理中间件处理；验证失败不得静默忽略或转换成成功响应。
+`Spark.Validation` 提供有类型的验证器/执行服务、DataAnnotations 默认实现及结构化错误；当前 DataAnnotations 适配器不递归遍历嵌套对象。应用服务可显式调用验证服务，后续动态 API 生成器应在调用应用服务前接入该服务。跨字段、嵌套对象或依赖服务的规则通过有类型的自定义 validator 实现。第三方验证库可做可选适配器，不应成为 Core/Domain 的强制依赖。ASP.NET Core 异常处理器将 `SparkValidationException` 映射为统一 400 envelope；验证消息必须是安全、面向用户的内容，验证失败不得静默忽略或转换成成功响应。
 
 ## 6. 动态 API 与 HTTP 管线
 
@@ -761,7 +761,7 @@ public interface IBlobAppService : IApplicationService
 
 ## 14. 分阶段实现与验证建议
 
-除 Phase 1 及 HTTP 基础行为已落地部分外，以下列出后续实现顺序。`Spark.Core` 提供 `[DependsOn]`、模块依赖图校验、按依赖顺序执行服务配置阶段、`AddSparkApplication<T>()` 注册入口、Host 托管的异步初始化/逆序关闭、`AddSparkOptions<TOptions>()` 启动校验，以及 `SparkError` / `SparkResult<T>`。`Spark.AspNetCore` 提供统一 envelope、应用结果映射和全局异常处理。实现与测试位于 `src/` 和 `tests/Spark.Core.Tests`。模块扫描目前使用显式依赖属性，不做全程序集扫描；源生成模块清单作为后续优化。
+除 Phase 1、HTTP 基础行为和验证基础服务已落地部分外，以下列出后续实现顺序。`Spark.Core` 提供 `[DependsOn]`、模块依赖图校验、按依赖顺序执行服务配置阶段、`AddSparkApplication<T>()` 注册入口、Host 托管的异步初始化/逆序关闭、`AddSparkOptions<TOptions>()` 启动校验，以及 `SparkError` / `SparkResult<T>`。`Spark.Validation` 提供 DataAnnotations 和自定义验证器执行服务。`Spark.AspNetCore` 提供统一 envelope、应用结果映射和全局异常处理。实现与测试位于 `src/` 和 `tests/Spark.Core.Tests`。模块扫描目前使用显式依赖属性，不做全程序集扫描；源生成模块清单作为后续优化。
 
 按功能跟踪的可勾选实现进度见 [todo.md](./todo.md)；本节保留目标阶段和架构验证建议。
 
