@@ -10,12 +10,16 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.OpenApi;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.OpenApi;
 using Spark.AspNetCore;
 using Spark.AspNetCore.Crypto;
 using Spark.AspNetCore.Crypto.DependencyInjection;
 using Spark.AspNetCore.Http;
 using Spark.AspNetCore.HttpApi;
+using Spark.AspNetCore.Scalar;
+using Spark.AspNetCore.Scalar.DependencyInjection;
 using Spark.Validation.DependencyInjection;
 using Xunit;
 
@@ -25,6 +29,7 @@ public sealed class SparkPayloadProtectionTests
 {
     private static readonly byte[] Key = Enumerable.Range(0, 32).Select(static value => (byte)value).ToArray();
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static int documentTransformCount;
 
     [Fact]
     public async Task ProtectedEndpoint_DecryptsRequestAndEncryptsSuccessAndValidationResponses()
@@ -152,6 +157,45 @@ public sealed class SparkPayloadProtectionTests
     }
 
     [Fact]
+    public async Task OpenApiDocument_AggregatesGeneratedEndpointsAndScalarServesTheReference()
+    {
+        await using var application = await StartApplicationAsync();
+        using var client = CreateClient(application);
+
+        using var documentResponse = await client.GetAsync("/openapi/v1.json");
+        Assert.Equal(HttpStatusCode.OK, documentResponse.StatusCode);
+        using var document = await JsonDocument.ParseAsync(
+            await documentResponse.Content.ReadAsStreamAsync());
+        var protectedOperation = document.RootElement
+            .GetProperty("paths")
+            .GetProperty("/api/protected")
+            .GetProperty("post");
+        Assert.Equal(
+            "Protected payload",
+            protectedOperation.GetProperty("summary").GetString());
+        Assert.Equal(
+            "Payload security",
+            protectedOperation.GetProperty("tags")[0].GetString());
+        Assert.True(protectedOperation.TryGetProperty("requestBody", out _));
+        var responses = protectedOperation.GetProperty("responses");
+        Assert.True(responses.TryGetProperty("200", out _));
+        Assert.True(responses.TryGetProperty("400", out _));
+        Assert.True(Volatile.Read(ref documentTransformCount) > 0);
+        Assert.True(
+            document.RootElement.GetProperty("paths").TryGetProperty("/api/plain", out var plainPath));
+        Assert.Equal(
+            "ProtectedPayload",
+            plainPath.GetProperty("post").GetProperty("tags")[0].GetString());
+
+        using var scalarResponse = await client.GetAsync("/scalar");
+        Assert.Equal(HttpStatusCode.OK, scalarResponse.StatusCode);
+        Assert.StartsWith(
+            "text/html",
+            scalarResponse.Content.Headers.ContentType?.ToString(),
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task ProtectedEndpoint_PassesThroughForbiddenResponsesWithoutEncryptingThem()
     {
         await using var application = await StartApplicationAsync();
@@ -175,6 +219,8 @@ public sealed class SparkPayloadProtectionTests
         builder.Services.AddSparkValidation();
         builder.Services.AddExceptionHandler<SparkExceptionHandler>();
         builder.Services.AddSparkPayloadProtection(options => options.MaxPayloadBytes = maxPayloadBytes);
+        builder.Services.AddSparkOpenApi();
+        builder.Services.AddSparkOpenApiDocumentTransformer<TestOpenApiDocumentTransformer>();
         builder.Services.AddSingleton<ISparkPayloadKeyProvider>(new TestPayloadKeyProvider(Key));
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddSingleton<ISparkPayloadReplayStore>(
@@ -187,6 +233,7 @@ public sealed class SparkPayloadProtectionTests
         application.UseSparkPayloadProtection();
         application.UseSparkExceptionHandler();
         application.MapSparkCoreTestsApplicationEndpoints();
+        application.MapSparkOpenApi();
         await application.StartAsync();
         return application;
     }
@@ -312,6 +359,7 @@ public sealed class SparkPayloadProtectionTests
     public interface IProtectedPayloadApplicationService : IApplicationService
     {
         [SparkPayloadProtection]
+        [SparkApiOperation("Payload security", "Protected payload")]
         [SparkRoute("POST", "/api/protected")]
         Task<ProtectedResponse> EchoAsync(
             [FromBody] ProtectedRequest request,
@@ -384,5 +432,18 @@ public sealed class SparkPayloadProtectionTests
             DateTimeOffset expiresAt,
             CancellationToken cancellationToken = default)
             => ValueTask.FromException<bool>(new SparkPayloadProtectionUnavailableException());
+    }
+
+    public sealed class TestOpenApiDocumentTransformer : IOpenApiDocumentTransformer
+    {
+        public Task TransformAsync(
+            OpenApiDocument document,
+            OpenApiDocumentTransformerContext context,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Interlocked.Increment(ref documentTransformCount);
+            return Task.CompletedTask;
+        }
     }
 }

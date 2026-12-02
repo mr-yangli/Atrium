@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Spark.AspNetCore.Scalar</PackageId>
+    <Description>Modular OpenAPI document generation and Scalar API reference for Spark.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.0.0" />
+    <PackageReference Include="Scalar.AspNetCore" Version="3.4.1" />
+    <ProjectReference Include="..\Spark.AspNetCore\Spark.AspNetCore.csproj" />
+  </ItemGroup>
+</Project>

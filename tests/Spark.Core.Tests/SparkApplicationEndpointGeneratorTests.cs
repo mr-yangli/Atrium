@@ -260,6 +260,12 @@ public sealed class SparkApplicationEndpointGeneratorTests
                 public sealed class FromBodyAttribute : Attribute { }
             }
 
+            namespace Microsoft.AspNetCore.Authorization
+            {
+                [AttributeUsage(AttributeTargets.Method)]
+                public sealed class AuthorizeAttribute : Attribute { }
+            }
+
             namespace Demo
             {
                 public sealed class Payload { }
@@ -275,6 +281,7 @@ public sealed class SparkApplicationEndpointGeneratorTests
                 {
                     [Spark.AspNetCore.HttpApi.SparkRoute("POST", "/protected/body")]
                     [Spark.AspNetCore.HttpApi.SparkPayloadProtection]
+                    [Microsoft.AspNetCore.Authorization.Authorize]
                     Task<string> PostAsync(
                         [Microsoft.AspNetCore.Mvc.FromBody] Payload payload,
                         CancellationToken cancellationToken);
@@ -290,6 +297,12 @@ public sealed class SparkApplicationEndpointGeneratorTests
         Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
         Assert.Contains(
             ".WithMetadata(new global::Spark.AspNetCore.HttpApi.SparkPayloadProtectionAttribute());",
+            generatedSource);
+        Assert.Contains(
+            ".Produces(global::Microsoft.AspNetCore.Http.StatusCodes.Status401Unauthorized);",
+            generatedSource);
+        Assert.Contains(
+            ".Produces(global::Microsoft.AspNetCore.Http.StatusCodes.Status403Forbidden);",
             generatedSource);
     }
 

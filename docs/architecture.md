@@ -1,6 +1,6 @@
 # Spark 模块化单体框架架构设计
 
-> 状态：架构持续演进；当前已实现 `Spark.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Spark.AspNetCore` 统一 HTTP envelope/全局异常处理、编译期动态 API endpoint 生成及其验证管线，以及可选 endpoint JSON 载荷加解密。OpenAPI/Scalar 等其余 HTTP 能力仍待实现。
+> 状态：架构持续演进；当前已实现 `Spark.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Spark.AspNetCore` 统一 HTTP envelope/全局异常处理、编译期动态 API endpoint 生成及其验证管线、可选 endpoint JSON 载荷加解密，以及模块化 OpenAPI/Scalar 集成。其余 HTTP 能力仍待实现。
 > 项目名称：Spark；框架模块、程序集和 NuGet 包统一使用 `Spark.*` 前缀。
 > 目标运行时：.NET 11，框架运行时项目以 `net11.0` 为基线。
 
@@ -56,7 +56,7 @@
 | 消息队列 | 尚无仓库内 RabbitMQ 框架模块 | 本地传输、RabbitMQ 适配、重试/DLQ、Outbox/Inbox |
 | 对象存储 | 尚无仓库内存储模块 | MinIO、阿里云 OSS、本地 provider 与私有访问策略 |
 | 短信 | 尚无仓库内短信模块 | provider 抽象、模板/签名配置、发送状态与回执处理 |
-| API 文档 UI | OpenAPI/Scalar 可接入 | 模块化 OpenAPI 聚合和 Scalar 配置 |
+| API 文档 UI | `Microsoft.AspNetCore.OpenApi` + Scalar provider | 业务 API tags/summary、认证 scheme transformers 按模块贡献 |
 
 RabbitMQ、身份模块、对象存储 provider、框架本身都应作为**新建的集成模块**设计；不得在文档中表述为现有 QuickNet 库已具备。
 
@@ -459,7 +459,7 @@ public override void ConfigureServices(SparkModuleContext context)
 - 方法上的 `[SparkPayloadProtection]` 元数据；生成器要求恰好一个 `[FromBody]` 参数，否则报告 `SPARKAPI004`。Host 可选择性启用对应中间件。
 - 编译期检查重复 HTTP method/route、无法绑定参数、非法 service method，并给出诊断。
 
-服务实现仍由业务模块显式注册到 DI；生成器只暴露接口 endpoint，不自动实例化或注册业务实现。每个包含应用服务契约的 consumer compilation 单独生成扩展，Host 显式映射各业务模块生成的方法；首版只扫描接口上直接声明的路由方法，不做运行时程序集扫描。`MapGroup` 约定、版本/标签和 OpenAPI operation metadata 仍待实现。
+服务实现仍由业务模块显式注册到 DI；生成器只暴露接口 endpoint，不自动实例化或注册业务实现。每个包含应用服务契约的 consumer compilation 单独生成扩展，Host 显式映射各业务模块生成的方法；首版只扫描接口上直接声明的路由方法，不做运行时程序集扫描。生成的 endpoint 提供默认服务 tag、envelope 成功/错误响应 metadata，以及 `[SparkApiOperation]` 自定义 tag、summary 和 description。`MapGroup` 约定和版本管理仍待实现。
 
 端点路由优先通过显式属性声明；约定可以做快捷方式，但遇到歧义须在编译期报诊断。生成器不生成实体/DTO 反序列化器的替代品，不假定所有方法都支持 AOT。
 
@@ -504,7 +504,24 @@ HTTP status 仍需真实表达成功、未认证、无权、资源不存在、�
 
 ### 6.4 OpenAPI 与 Scalar
 
-各模块贡献标准 OpenAPI metadata；Host 聚合后通过 Scalar 提供交互文档 UI。开发环境可启用 Scalar；生产是否开放文档由显式配置控制。认证方案、权限要求、请求/响应 envelope、分页和错误响应都进入 OpenAPI 描述。不得添加 Swashbuckle/Swagger UI 作为旁路。
+`Spark.AspNetCore.Scalar` 基于 ASP.NET Core 原生 `Microsoft.AspNetCore.OpenApi` 生成器和 `Scalar.AspNetCore` UI，不引入 Swashbuckle 或 Swagger UI。Host 调用 `AddSparkOpenApi()` 注册共享文档，并在映射完各模块 endpoint 后调用 `MapSparkOpenApi()` 暴露 JSON 文档和 Scalar 页面；默认文档名为 `v1`，默认路径为 `/openapi/{documentName}.json` 和 `/scalar`。该实现聚合同一 Host endpoint datasource 中所有已映射模块的 endpoints。Host 可按环境有条件映射文档端点，生产默认不应无意开放 API schema。
+
+动态 API 自动生成 tag、统一 envelope 的 200/400/500 response metadata；有授权要求的 endpoint 另标注 401/403。业务契约可用 `[SparkApiOperation("Users", "Create a user", Description = "...")]` 定义稳定 tag、summary 和详细说明；没有显式 tag 时按应用服务接口名推导。输入 DTO schema 由 Minimal API 的 `[FromBody]` 参数推导。模块可通过 `AddSparkOpenApiDocumentTransformer<TTransformer>()` 向共享文档贡献安全方案、公共说明、版本信息等文档转换逻辑；认证模块应负责注册与其实际认证方案一致的 security scheme，不能只在 Scalar UI 中预填 token。分页等业务响应需由 operation metadata/模块 transformer 显式补充，不能从通用 envelope 自动猜测。
+
+```csharp
+builder.Services.AddSparkOpenApi();
+builder.Services.AddSparkOpenApiDocumentTransformer<OrdersOpenApiTransformer>();
+
+var app = builder.Build();
+app.MapOrdersApplicationEndpoints();
+app.MapInventoryApplicationEndpoints();
+if (app.Environment.IsDevelopment())
+{
+    app.MapSparkOpenApi(title: "Acme API");
+}
+```
+
+多版本或不同受众需要多个文档时，使用不同 document name 和 `OpenApiOptions.ShouldInclude`/endpoint group metadata 进行有意过滤；未分组的 endpoint 默认会包含在每个文档中。Scalar Agent 默认关闭，避免本地交互 UI 意外调用外部 Agent；Scalar 可通过 `configureScalar` 配置布局、主题和认证交互；文档里的认证 scheme 仍需由 OpenAPI transformer 提供。不得添加 Swashbuckle/Swagger UI 作为旁路。
 
 ### 6.5 参数与响应加解密
 
