@@ -1,11 +1,22 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <PackageId>Spark.AspNetCore</PackageId>
-    <Description>ASP.NET Core response and exception handling integration for Spark.</Description>
+    <Description>ASP.NET Core HTTP API generation, response, and exception handling for Spark.</Description>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\Spark.Core\Spark.Core.csproj" />
+    <ProjectReference Include="..\Spark.Generators\Spark.Generators.csproj" ReferenceOutputAssembly="false">
+      <PrivateAssets>all</PrivateAssets>
+    </ProjectReference>
     <ProjectReference Include="..\Spark.Validation\Spark.Validation.csproj" />
   </ItemGroup>
+  <Target Name="IncludeSparkGeneratorsInPackage" BeforeTargets="_GetPackageFiles">
+    <ItemGroup>
+      <None Include="$(MSBuildProjectDirectory)\..\Spark.Generators\bin\$(Configuration)\netstandard2.0\Spark.Generators.dll"
+            Pack="true"
+            PackagePath="analyzers/dotnet/cs"
+            Visible="false" />
+    </ItemGroup>
+  </Target>
 </Project>

@@ -1,0 +1,140 @@
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.Extensions.DependencyInjection;
+using Spark.AspNetCore.HttpApi;
+using Spark.Results;
+using Xunit;
+
+namespace Spark.Core.Tests;
+
+public sealed class SparkDynamicApiTests
+{
+    [Fact]
+    public async Task GeneratedEndpoint_BindsRouteAndQueryAndPreservesAuthorizationMetadata()
+    {
+        await using var application = await StartApplicationAsync();
+
+        var endpoint = Assert.Single(
+            ((IEndpointRouteBuilder)application).DataSources
+                .SelectMany(static dataSource => dataSource.Endpoints)
+                .OfType<RouteEndpoint>(),
+            static endpoint => endpoint.RoutePattern.RawText == "/api/users/{id}");
+
+        var authorizedEndpoint = Assert.Single(
+            ((IEndpointRouteBuilder)application).DataSources
+                .SelectMany(static dataSource => dataSource.Endpoints)
+                .OfType<RouteEndpoint>(),
+            static endpoint => endpoint.RoutePattern.RawText == "/api/admin/users");
+        Assert.Contains(
+            authorizedEndpoint.Metadata.GetOrderedMetadata<IAuthorizeData>(),
+            static authorization => authorization.Policy == "users.read");
+
+        using var client = CreateClient(application);
+        using var response = await client.GetAsync("/api/users/42?details=true&count=7");
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+        var root = document.RootElement;
+        Assert.True(root.GetProperty("success").GetBoolean());
+        Assert.Equal(42, root.GetProperty("data").GetProperty("id").GetInt32());
+        Assert.True(root.GetProperty("data").GetProperty("includeDetails").GetBoolean());
+        Assert.Equal(7, root.GetProperty("data").GetProperty("count").GetInt32());
+        Assert.False(string.IsNullOrWhiteSpace(root.GetProperty("traceId").GetString()));
+
+        using var defaultResponse = await client.GetAsync("/api/users/42?details=false");
+        using var defaultDocument = await JsonDocument.ParseAsync(await defaultResponse.Content.ReadAsStreamAsync());
+        Assert.Equal(2, defaultDocument.RootElement.GetProperty("data").GetProperty("count").GetInt32());
+
+        using var failedResponse = await client.GetAsync("/api/users/missing");
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, failedResponse.StatusCode);
+        using var failedDocument = await JsonDocument.ParseAsync(await failedResponse.Content.ReadAsStreamAsync());
+        Assert.Equal("Users.NotFound", failedDocument.RootElement.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task GeneratedEndpoint_BindsRequestBody()
+    {
+        await using var application = await StartApplicationAsync();
+        using var client = CreateClient(application);
+        using var response = await client.PostAsync(
+            "/api/users",
+            new StringContent("""{"name":"Ada"}""", Encoding.UTF8, "application/json"));
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+        Assert.Equal("Ada", document.RootElement.GetProperty("data").GetProperty("name").GetString());
+    }
+
+    private static async Task<WebApplication> StartApplicationAsync()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddSingleton<IUserApplicationService, TestUserApplicationService>();
+        var application = builder.Build();
+        application.MapSparkCoreTestsApplicationEndpoints();
+        await application.StartAsync();
+        return application;
+    }
+
+    private static HttpClient CreateClient(WebApplication application)
+    {
+        var server = application.Services.GetRequiredService<IServer>();
+        var address = server.Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+        return new HttpClient { BaseAddress = new Uri(address) };
+    }
+}
+
+public interface IUserApplicationService : IApplicationService
+{
+    [SparkRoute("GET", "/api/users/{id}")]
+    Task<DynamicUserResponse> GetAsync(
+        [FromRoute(Name = "id")] int userId,
+        [FromQuery(Name = "details")] bool includeDetails,
+        CancellationToken cancellationToken,
+        [FromQuery] int count = 2);
+
+    [Authorize(Policy = "users.read")]
+    [SparkRoute("GET", "/api/admin/users")]
+    Task GetAdminReportAsync(CancellationToken cancellationToken);
+
+    [SparkRoute("POST", "/api/users")]
+    Task<DynamicUserResponse> CreateAsync(
+        [FromBody] DynamicCreateUserRequest request,
+        CancellationToken cancellationToken);
+
+    [SparkRoute("GET", "/api/users/missing")]
+    ValueTask<SparkResult<DynamicUserResponse>> GetMissingAsync(CancellationToken cancellationToken);
+}
+
+public sealed class TestUserApplicationService : IUserApplicationService
+{
+    public Task<DynamicUserResponse> GetAsync(
+        int id,
+        bool includeDetails,
+        CancellationToken cancellationToken,
+        int count)
+        => Task.FromResult(new DynamicUserResponse(id, includeDetails, null, count));
+
+    public Task GetAdminReportAsync(CancellationToken cancellationToken)
+        => Task.CompletedTask;
+
+    public Task<DynamicUserResponse> CreateAsync(
+        DynamicCreateUserRequest request,
+        CancellationToken cancellationToken)
+        => Task.FromResult(new DynamicUserResponse(0, false, request.Name, 0));
+
+    public ValueTask<SparkResult<DynamicUserResponse>> GetMissingAsync(CancellationToken cancellationToken)
+        => ValueTask.FromResult(
+            SparkResult<DynamicUserResponse>.Failure(
+                new SparkError("Users.NotFound", "The requested user was not found.")));
+}
+
+public sealed record DynamicCreateUserRequest(string Name);
+
+public sealed record DynamicUserResponse(int Id, bool IncludeDetails, string? Name, int Count);

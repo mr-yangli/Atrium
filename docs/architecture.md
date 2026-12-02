@@ -1,6 +1,6 @@
 # Spark 模块化单体框架架构设计
 
-> 状态：架构持续演进；当前已实现 `Spark.Core` 模块骨架、Options 启动校验、基础错误/结果契约，以及 `Spark.AspNetCore` 统一 HTTP envelope 和全局异常处理基础。动态 API 等其余能力仍待实现。
+> 状态：架构持续演进；当前已实现 `Spark.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Spark.AspNetCore` 统一 HTTP envelope/全局异常处理，以及首版编译期动态 API endpoint 生成。验证管线接入、OpenAPI/Scalar 等其余 HTTP 能力仍待实现。
 > 项目名称：Spark；框架模块、程序集和 NuGet 包统一使用 `Spark.*` 前缀。
 > 目标运行时：.NET 11，框架运行时项目以 `net11.0` 为基线。
 
@@ -449,12 +449,15 @@ public override void ConfigureServices(SparkModuleContext context)
 
 框架的“动态 API”定义为：符合约定的应用服务方法不需要手写 Controller，由编译器生成 Minimal API endpoint 映射代码。不是使用运行时 `Reflection.Emit` 动态造 Controller。
 
-源生成器扫描明确标记的应用服务契约，按注解/约定生成：
+源生成器扫描当前编译中的 `IApplicationService` 契约。首版通过 `[SparkRoute("GET", "/api/users/{id}")]` 声明路由，并生成按 consumer 程序集名区分的 Minimal API 扩展（例如 `Acme.Shop.Orders.HttpApi` 生成 `MapAcmeShopOrdersHttpApiApplicationEndpoints()`），避免不同模块程序集生成同名扩展：
 
-- `MapGroup` 和 endpoint 注册代码、HTTP 方法/路由、名称与 OpenAPI operation metadata。
-- 请求 DTO、路由/查询/Body 参数的绑定代码；支持 `CancellationToken` 与 `Task<T>` / `ValueTask<T>` 返回约定。
-- 授权权限 metadata、版本/标签等文档 metadata，以及诊断信息。
-- 编译期检查重复路由、无法绑定的参数、非法 service method、冲突权限声明等。
+- 显式 HTTP 方法和 route template、endpoint 名称及 `MapMethods` 注册代码。
+- 用 `[FromRoute]`、`[FromQuery]`、`[FromBody]`、`[FromServices]` 标注参数绑定；未标注的参数（除 `CancellationToken` 外）会产生编译诊断。route placeholder 必须与 route 参数匹配，Body 参数最多一个；参数的编译期默认值会保留到生成的 handler。
+- `Task`、`Task<T>`、`ValueTask`、`ValueTask<T>` 返回值；普通结果包装为统一 envelope，`SparkResult<T>` 通过 `ToApiResult` 保留失败 HTTP status。
+- 方法上的 `AuthorizeAttribute` / `AllowAnonymousAttribute` 元数据；Host 仍需配置并启用标准 ASP.NET Core Authorization middleware。
+- 编译期检查重复 HTTP method/route、无法绑定参数、非法 service method，并给出诊断。
+
+服务实现仍由业务模块显式注册到 DI；生成器只暴露接口 endpoint，不自动实例化或注册业务实现。每个包含应用服务契约的 consumer compilation 单独生成扩展，Host 显式映射各业务模块生成的方法；首版只扫描接口上直接声明的路由方法，不做运行时程序集扫描。`MapGroup` 约定、版本/标签/OpenAPI operation metadata 和验证服务接入仍待实现。
 
 端点路由优先通过显式属性声明；约定可以做快捷方式，但遇到歧义须在编译期报诊断。生成器不生成实体/DTO 反序列化器的替代品，不假定所有方法都支持 AOT。
 
@@ -739,12 +742,13 @@ QuickSql 已有实体源生成器与 AOT-safe 注册入口，但其文档给出�
 
 ## 13. 概念性使用方式
 
-Program.cs 保持 ABP 风格的薄启动入口：创建 Host、指定唯一根模块、构建和运行。业务模块与 provider 组合放在 `OrdersHttpApiHostModule`，不在启动文件里铺开一串 `AddXxx` 配置。模块注册与 Options 配置调用已在 Spark.Core 实现；HTTP endpoint 与 Scalar 尚未实现。
+Program.cs 保持 ABP 风格的薄启动入口：创建 Host、指定唯一根模块、构建和运行。业务模块与 provider 组合放在 `OrdersHttpApiHostModule`，不在启动文件里铺开一串 `AddXxx` 配置。模块注册、Options 配置和首版生成 endpoint mapping 已实现；Scalar 尚未实现。
 
 ```csharp
 using Spark.Modularity;
 using Spark.Options;
 using Spark.AspNetCore;
+using Spark.AspNetCore.HttpApi;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSparkApplication<OrdersHttpApiHostModule>();
@@ -754,30 +758,34 @@ builder.Services.AddSparkOptions<MinioOptions>(builder.Configuration)
 
 var app = builder.Build();
 app.UseSparkExceptionHandler();
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapAcmeShopOrdersHttpApiApplicationEndpoints();
 await app.RunAsync();
 ```
 
-`AddSparkApplication` 注册的 hosted service 会在 Host 启动时初始化模块，并在关闭时逆序清理；标准 Options 启动校验在 hosted service 启动前执行。`AddSparkOptions<TOptions>(configuration)` 默认使用类型名去掉末尾 `Options` 作为 section（如 `MinioOptions` → `Minio`），也可传入显式 section name。`SparkError` / `SparkResult<T>` 提供与 HTTP envelope 无关的应用错误结果；HTTP 层可用 `ToApiResult` 转换。`OrdersHttpApiHostModule` 作为组合根依赖业务模块、`SparkAspNetCoreModule` 及所选 provider；HTTP endpoint 与 Scalar 接入仍属后续阶段。宿主配置仍来自标准 .NET configuration 和环境变量，不把业务装配逻辑塞回 Program.cs。
+`AddSparkApplication` 注册的 hosted service 会在 Host 启动时初始化模块，并在关闭时逆序清理；标准 Options 启动校验在 hosted service 启动前执行。`AddSparkOptions<TOptions>(configuration)` 默认使用类型名去掉末尾 `Options` 作为 section（如 `MinioOptions` → `Minio`），也可传入显式 section name。`SparkError` / `SparkResult<T>` 提供与 HTTP envelope 无关的应用错误结果；HTTP 层可用 `ToApiResult` 转换。`OrdersHttpApiHostModule` 作为组合根依赖业务模块、`SparkAspNetCoreModule` 及所选 provider。动态 API 生成器需由 consumer 的 analyzer/package 引入；服务实现由业务模块注册，认证/授权 middleware 由 Host 配置。Scalar 接入仍待实现。宿主配置仍来自标准 .NET configuration 和环境变量，不把业务装配逻辑塞回 Program.cs。
 
 应用服务概念示例：
 
 ```csharp
 using Microsoft.AspNetCore.Authorization;
-using Spark.AspNetCore.HttpApi.Abstractions;
+using Microsoft.AspNetCore.Mvc;
+using Spark.AspNetCore.HttpApi;
 
-[Authorize(BlobPermissions.Files.Default)]
 public interface IBlobAppService : IApplicationService
 {
-    [HttpGet("/api/blobs/{id}")]
-    ValueTask<BlobDto> GetAsync(long id, CancellationToken cancellationToken);
+    [Authorize(BlobPermissions.Files.Default)]
+    [SparkRoute("GET", "/api/blobs/{id}")]
+    ValueTask<BlobDto> GetAsync([FromRoute] long id, CancellationToken cancellationToken);
 }
 ```
 
-`Authorize` 是 `Microsoft.AspNetCore.Authorization.AuthorizeAttribute`；其字符串构造参数表示 policy name。`BlobPermissions.Files.Default` 是 Blob 模块定义的稳定策略/权限常量，由 `Spark.Authorization` 的 policy provider/requirements 解析；源生成器保留该 policy metadata 到生成的 endpoint。该 policy 做通用权限预检；若需验证具体 Blob 的所有权/租户归属，应用服务加载 Blob 后还必须调用 `Spark.Authorization.Abstractions` 的资源授权契约。Contracts 仅引用 Authorization abstractions 和 HttpApi metadata abstractions，不依赖 ASP.NET Core Host/runtime；用户代码通过 `ICurrentTenant` / `ICurrentUser` 获取执行上下文，不直接依赖 HTTP request context。
+`Authorize` 是 `Microsoft.AspNetCore.Authorization.AuthorizeAttribute`；它应标注在方法上（该 attribute 不允许标注接口），policy name 由 `Spark.Authorization` 的 policy provider/requirements 解析并保留到生成 endpoint。该 policy 做通用权限预检；若需验证具体 Blob 的所有权/租户归属，应用服务加载 Blob 后还必须调用 `Spark.Authorization.Abstractions` 的资源授权契约。生成 endpoint 的 DTO route/query/body/service 参数均需显式绑定 metadata；用户代码通过 `ICurrentTenant` / `ICurrentUser` 获取执行上下文，不直接依赖 HTTP request context。
 
 ## 14. 分阶段实现与验证建议
 
-除 Phase 1、HTTP 基础行为、验证基础服务和 Mapperly 映射生成集成已落地部分外，以下列出后续实现顺序。`Spark.Core` 提供 `[DependsOn]`、模块依赖图校验、按依赖顺序执行服务配置阶段、`AddSparkApplication<T>()` 注册入口、Host 托管的异步初始化/逆序关闭、`AddSparkOptions<TOptions>()` 启动校验，以及 `SparkError` / `SparkResult<T>`。`Spark.Validation` 提供 DataAnnotations 和自定义验证器执行服务。`Spark.ObjectMapping` 提供显式强类型映射契约和 DI 注册，`Spark.ObjectMapping.Mapperly` 提供 Mapperly 源生成器集成。`Spark.AspNetCore` 提供统一 envelope、应用结果映射和全局异常处理。实现与测试位于 `src/` 和 `tests/Spark.Core.Tests`。模块扫描目前使用显式依赖属性，不做全程序集扫描；源生成模块清单仍待实现。
+除 Phase 1、HTTP 基础行为、首版动态 API endpoint 生成、验证基础服务和 Mapperly 映射生成集成已落地部分外，以下列出后续实现顺序。`Spark.Core` 提供 `[DependsOn]`、模块依赖图校验、按依赖顺序执行服务配置阶段、`AddSparkApplication<T>()` 注册入口、Host 托管的异步初始化/逆序关闭、`AddSparkOptions<TOptions>()` 启动校验，以及 `SparkError` / `SparkResult<T>`。`Spark.Validation` 提供 DataAnnotations 和自定义验证器执行服务。`Spark.ObjectMapping` 提供显式强类型映射契约和 DI 注册，`Spark.ObjectMapping.Mapperly` 提供 Mapperly 源生成器集成。`Spark.AspNetCore` 提供统一 envelope、应用结果映射、全局异常处理和首版动态 API 源生成。实现与测试位于 `src/` 和 `tests/Spark.Core.Tests`。模块扫描目前使用显式依赖属性，不做全程序集扫描；源生成模块清单仍待实现。
 
 按功能跟踪的可勾选实现进度见 [todo.md](./todo.md)；本节保留目标阶段和架构验证建议。
 
