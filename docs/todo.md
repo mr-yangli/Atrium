@@ -1,0 +1,55 @@
+# Spark 实施待办清单
+
+按架构阶段跟踪功能实现进度。设计与工程约束见 [architecture.md](./architecture.md)；每项功能需按其中的代码审查、验证、注释和提交要求完成。
+
+## 已完成
+
+- [x] 建立 .NET 11 解决方案及 `Spark.Core` / `Spark.AspNetCore` 项目骨架。
+- [x] 实现模块依赖图、依赖顺序及循环依赖检查。
+- [x] 实现模块服务配置阶段、异步启动/关闭生命周期和 Host 托管。
+- [x] 实现 `AddSparkOptions<TOptions>`、默认 section 名推导、显式 section 覆盖和启动期校验。
+- [x] 实现 `SparkError` / `SparkResult<T>` 基础结果契约。
+- [x] 实现统一 HTTP envelope、应用结果映射和全局异常处理。
+- [x] 启用 `runtime-async=on` 默认编译特性。
+
+## Phase 2 — HTTP API、映射、验证与 Scalar
+
+- [ ] 实现应用服务 API 源生成器、路由生成、参数绑定和授权元数据。
+- [ ] 实现对象映射抽象及强类型映射生成。
+- [ ] 实现输入验证、应用用例验证及结构化验证错误映射。
+- [ ] 实现可选请求/响应载荷加解密及协议安全测试。
+- [ ] 实现模块化 OpenAPI 聚合和 Scalar UI。
+- [ ] 实现并验证限流、幂等键及统一 HTTP 错误行为。
+
+## Phase 3 — 安全、身份、授权与多租户
+
+- [ ] 实现用户、角色、权限和 refresh token 数据模型及服务。
+- [ ] 实现 JWT Bearer 接入、自定义 token 签发与 refresh token 生命周期。
+- [ ] 实现当前用户、权限策略和资源授权。
+- [ ] 实现租户解析、验证、上下文及共享库/独立库路由策略。
+- [ ] 覆盖跨租户读取、写入、批量操作和原生 SQL 等隔离边界测试。
+
+## Phase 4 — QuickSql、UoW、事件、审计与设置
+
+- [ ] 实现 QuickSql ORM / 模块数据库上下文及自定义仓储注册。
+- [ ] 实现模块迁移贡献、DbMigrator 和种子数据初始化。
+- [ ] 实现 UoW 的事务、提交、回滚及多上下文边界。
+- [ ] 实现领域事件调度及提交前/提交后处理语义。
+- [ ] 实现审计记录、脱敏和设置存储/覆盖规则。
+- [ ] 覆盖迁移重跑、种子幂等、事务失败恢复和事件顺序测试。
+
+## Phase 5 — 队列、后台作业、通知与存储
+
+- [ ] 实现有界本地队列、RabbitMQ provider 及 Outbox/Inbox。
+- [ ] 接入 QuickJob Host、执行 scope 和 QuickSql 持久化适配。
+- [ ] 实现 SignalR 认证、授权及租户/用户 group 隔离。
+- [ ] 实现短信抽象和阿里云 provider，覆盖回执、幂等和有界重试。
+- [ ] 实现对象存储抽象、MinIO、阿里云 OSS 和本地开发 provider。
+- [ ] 验证私有桶授权、临时访问、流式大文件和 provider 故障恢复。
+
+## Phase 6 — 性能、兼容性与发布
+
+- [ ] 为 API、QuickSql UoW、事件/队列和对象存储建立可重复基准与性能预算。
+- [ ] 验证 .NET 11 JIT、trimming 与各模块 AOT 兼容性边界。
+- [ ] 增加可运行的 quick-start 示例和模块开发指南。
+- [ ] 完善配置参考、升级/迁移说明和可观测性文档。

@@ -763,6 +763,8 @@ public interface IBlobAppService : IApplicationService
 
 除 Phase 1 及 HTTP 基础行为已落地部分外，以下列出后续实现顺序。`Spark.Core` 提供 `[DependsOn]`、模块依赖图校验、按依赖顺序执行服务配置阶段、`AddSparkApplication<T>()` 注册入口、Host 托管的异步初始化/逆序关闭、`AddSparkOptions<TOptions>()` 启动校验，以及 `SparkError` / `SparkResult<T>`。`Spark.AspNetCore` 提供统一 envelope、应用结果映射和全局异常处理。实现与测试位于 `src/` 和 `tests/Spark.Core.Tests`。模块扫描目前使用显式依赖属性，不做全程序集扫描；源生成模块清单作为后续优化。
 
+按功能跟踪的可勾选实现进度见 [todo.md](./todo.md)；本节保留目标阶段和架构验证建议。
+
 ### Phase 1 — Core 与模块骨架
 
 - 建立 .NET 11 host、模块依赖图、选项校验、生命周期和错误/结果契约。
