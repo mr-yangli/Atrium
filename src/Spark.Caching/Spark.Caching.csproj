@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Spark.Caching</PackageId>
+    <Description>Provider-neutral caching contracts and the default in-memory implementation for Spark.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Spark.Core\Spark.Core.csproj" />
+  </ItemGroup>
+</Project>
