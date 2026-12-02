@@ -1,7 +1,9 @@
 using Microsoft.Extensions.DependencyInjection;
+using Riok.Mapperly.Abstractions;
 using Spark.Modularity;
 using Spark.ObjectMapping;
 using Spark.ObjectMapping.DependencyInjection;
+using Spark.ObjectMapping.Mapperly;
 using Xunit;
 
 namespace Spark.Core.Tests;
@@ -32,16 +34,28 @@ public sealed class SparkObjectMappingTests
         Assert.Throws<InvalidOperationException>(() =>
             services.AddSparkObjectMapper<CreateUserRequest, UserResponse, CreateUserMapper>());
     }
+}
 
-    [DependsOn(typeof(SparkObjectMappingModule))]
-    public sealed class ObjectMappingHostModule : SparkModule;
+[DependsOn(typeof(SparkObjectMappingMapperlyModule))]
+public sealed class ObjectMappingHostModule : SparkModule;
 
-    public sealed record CreateUserRequest(string Name, bool IsAdministrator);
+public sealed record CreateUserRequest(string Name, bool IsAdministrator);
 
-    public sealed record UserResponse(string Name, bool IsAdministrator);
-
-    public sealed class CreateUserMapper : ISparkObjectMapper<CreateUserRequest, UserResponse>
+public sealed class UserResponse
+{
+    public UserResponse()
     {
-        public UserResponse Map(CreateUserRequest source) => new(source.Name, IsAdministrator: false);
     }
+
+    public string Name { get; set; } = string.Empty;
+
+    public bool IsAdministrator { get; set; }
+}
+
+[Mapper]
+public partial class CreateUserMapper : ISparkObjectMapper<CreateUserRequest, UserResponse>
+{
+    [MapperIgnoreSource(nameof(CreateUserRequest.IsAdministrator))]
+    [MapperIgnoreTarget(nameof(UserResponse.IsAdministrator))]
+    public partial UserResponse Map(CreateUserRequest source);
 }
