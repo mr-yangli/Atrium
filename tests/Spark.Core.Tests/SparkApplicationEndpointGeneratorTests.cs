@@ -233,6 +233,66 @@ public sealed class SparkApplicationEndpointGeneratorTests
         Assert.Contains("var sparkValue0_1 =", generatedSource);
     }
 
+    [Fact]
+    public void Generator_RequiresBodyForProtectedEndpointsAndAddsProtectionMetadata()
+    {
+        const string source = """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            namespace Spark.AspNetCore.HttpApi
+            {
+                public interface IApplicationService { }
+                [AttributeUsage(AttributeTargets.Method)]
+                public sealed class SparkRouteAttribute(string method, string template) : Attribute
+                {
+                    public string Method { get; } = method;
+                    public string Template { get; } = template;
+                }
+                [AttributeUsage(AttributeTargets.Method)]
+                public sealed class SparkPayloadProtectionAttribute : Attribute { }
+            }
+
+            namespace Microsoft.AspNetCore.Mvc
+            {
+                [AttributeUsage(AttributeTargets.Parameter)]
+                public sealed class FromBodyAttribute : Attribute { }
+            }
+
+            namespace Demo
+            {
+                public sealed class Payload { }
+
+                public interface IInvalidService : Spark.AspNetCore.HttpApi.IApplicationService
+                {
+                    [Spark.AspNetCore.HttpApi.SparkRoute("POST", "/protected/no-body")]
+                    [Spark.AspNetCore.HttpApi.SparkPayloadProtection]
+                    Task<string> PostAsync(CancellationToken cancellationToken);
+                }
+
+                public interface IValidService : Spark.AspNetCore.HttpApi.IApplicationService
+                {
+                    [Spark.AspNetCore.HttpApi.SparkRoute("POST", "/protected/body")]
+                    [Spark.AspNetCore.HttpApi.SparkPayloadProtection]
+                    Task<string> PostAsync(
+                        [Microsoft.AspNetCore.Mvc.FromBody] Payload payload,
+                        CancellationToken cancellationToken);
+                }
+            }
+            """;
+
+        var result = RunGenerator(source).GetRunResult();
+        var diagnostic = Assert.Single(result.Diagnostics, item => item.Id == "SPARKAPI004");
+        var generatedSource = Assert.Single(result.Results.Single().GeneratedSources)
+            .SourceText.ToString();
+
+        Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
+        Assert.Contains(
+            ".WithMetadata(new global::Spark.AspNetCore.HttpApi.SparkPayloadProtectionAttribute());",
+            generatedSource);
+    }
+
     private static GeneratorDriver RunGenerator(string source)
     {
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)

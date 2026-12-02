@@ -1,6 +1,6 @@
 # Spark 模块化单体框架架构设计
 
-> 状态：架构持续演进；当前已实现 `Spark.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Spark.AspNetCore` 统一 HTTP envelope/全局异常处理，以及首版编译期动态 API endpoint 生成。验证管线接入、OpenAPI/Scalar 等其余 HTTP 能力仍待实现。
+> 状态：架构持续演进；当前已实现 `Spark.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Spark.AspNetCore` 统一 HTTP envelope/全局异常处理、编译期动态 API endpoint 生成及其验证管线，以及可选 endpoint JSON 载荷加解密。OpenAPI/Scalar 等其余 HTTP 能力仍待实现。
 > 项目名称：Spark；框架模块、程序集和 NuGet 包统一使用 `Spark.*` 前缀。
 > 目标运行时：.NET 11，框架运行时项目以 `net11.0` 为基线。
 
@@ -456,6 +456,7 @@ public override void ConfigureServices(SparkModuleContext context)
 - 生成 handler 在调用应用服务前通过 `ISparkValidationService<T>` 验证 route/query/body 输入，跳过服务依赖和 `CancellationToken`；验证错误走统一 400 envelope。
 - `Task`、`Task<T>`、`ValueTask`、`ValueTask<T>` 返回值；普通结果包装为统一 envelope，`SparkResult<T>` 通过 `ToApiResult` 保留失败 HTTP status。
 - 方法上的 `AuthorizeAttribute` / `AllowAnonymousAttribute` 元数据；Host 仍需配置并启用标准 ASP.NET Core Authorization middleware。
+- 方法上的 `[SparkPayloadProtection]` 元数据；生成器要求恰好一个 `[FromBody]` 参数，否则报告 `SPARKAPI004`。Host 可选择性启用对应中间件。
 - 编译期检查重复 HTTP method/route、无法绑定参数、非法 service method，并给出诊断。
 
 服务实现仍由业务模块显式注册到 DI；生成器只暴露接口 endpoint，不自动实例化或注册业务实现。每个包含应用服务契约的 consumer compilation 单独生成扩展，Host 显式映射各业务模块生成的方法；首版只扫描接口上直接声明的路由方法，不做运行时程序集扫描。`MapGroup` 约定、版本/标签和 OpenAPI operation metadata 仍待实现。
@@ -468,18 +469,18 @@ API 版本解析和 endpoint metadata 归 `Spark.AspNetCore.HttpApi`；首个公
 
 ```text
 Forwarded headers / request limits
-→ correlation + tracing
-→ exception handling
-→ routing
+→ outer exception handler
+→ correlation + tracing / routing
 → tenant resolution and validation
 → authentication (JWT)
 → authorization (permission policy)
-→ request DTO validation
-→ endpoint + scoped UoW
+→ optional SparkPayloadProtection
+→ inner Spark exception/envelope handler
+→ generated endpoint + request DTO validation + scoped UoW
 → response mapping
 ```
 
-实际 ASP.NET Core middleware 次序需在实现时根据认证、租户解析方式验证。租户解析不能信任任意请求头直接切换数据；允许客户端选择租户时，必须在认证后验证用户成员关系。
+载荷保护中间件需在 routing/authorization 之后、内层 `UseSparkExceptionHandler()` 之前注册：它只处理已匹配且标记的 endpoint，并捕获内层异常处理器生成的成功/业务错误 envelope 后加密。若还需处理 routing、tenant 或 authentication 等前置中间件抛出的异常，应在载荷保护之前额外注册外层 `UseSparkExceptionHandler()`；认证/授权的短路响应仍保持未加密。租户解析不能信任任意请求头直接切换数据；允许客户端选择租户时，必须在认证后验证用户成员关系。
 
 ### 6.3 统一响应与异常
 
@@ -499,7 +500,7 @@ Forwarded headers / request limits
 
 HTTP status 仍需真实表达成功、未认证、无权、资源不存在、冲突、限流、服务不可用等语义；envelope 不可被用来把所有失败伪装成 200。OpenAPI 对 envelope 和错误结果提供一致 schema。
 
-`Spark.AspNetCore` 提供 `SparkApiEnvelope<T>`、`SparkResult<T>.ToApiResult(...)` 和 `SparkExceptionHandler`。业务结果默认失败映射为 400，可显式指定 4xx/5xx；未处理异常记录完整服务端日志，但响应只返回通用 500 错误和 trace ID。Host 需注册 `SparkAspNetCoreModule` 并尽早调用 `UseSparkExceptionHandler()`；将来生成的 endpoint 会统一采用 envelope。
+`Spark.AspNetCore` 提供 `SparkApiEnvelope<T>`、`SparkResult<T>.ToApiResult(...)` 和 `SparkExceptionHandler`。业务结果默认失败映射为 400，可显式指定 4xx/5xx；未处理异常记录完整服务端日志，但响应只返回通用 500 错误和 trace ID。Host 需注册 `SparkAspNetCoreModule` 并调用 `UseSparkExceptionHandler()`；启用载荷保护时，建议在载荷保护前后各注册一次，分别覆盖前置管线异常和加密 endpoint 的业务错误 envelope。
 
 ### 6.4 OpenAPI 与 Scalar
 
@@ -507,15 +508,15 @@ HTTP status 仍需真实表达成功、未认证、无权、资源不存在、�
 
 ### 6.5 参数与响应加解密
 
-`Spark.AspNetCore.Crypto` 是本框架拟新增的自有模块，用于为需要应用层载荷保护的 HTTP API 提供 opt-in 加解密能力；不将其描述为 ABP 官方包或 ABP 模块的直接移植。它不是 TLS 的替代品，也不默认加密所有路由。
+`Spark.AspNetCore.Crypto` 是本框架自有、可选的应用层载荷保护模块；它不是 TLS 的替代品，也不默认加密所有路由。Host 在应用服务方法上添加 `[SparkPayloadProtection]`，并调用 `AddSparkPayloadProtection()`、注册密钥提供器和重放存储，再按 §6.2 的次序调用 `UseSparkPayloadProtection()`。
 
 - 先定义威胁模型：只有当 TLS 终止点/中间代理不在完整信任边界内，或业务协议明确要求端到端载荷保护时，才启用应用层加密；生产环境仍强制 HTTPS。
-- v1 范围限定为 JSON request body 与统一 response envelope。Route、query string、普通 header、HTTP status 和协议元数据仍可见；敏感值不得放入 URL。文件流/多段上传与 SignalR payload 不自动进入此机制。
-- 仅通过 endpoint metadata 或显式配置启用；解密发生在 DTO model binding/validation 之前，加密发生在响应序列化之后。启用端点的成功响应及业务错误响应按同一协议封装，认证/协议握手错误采用明确定义的未加密错误格式。
-- 使用标准 AEAD（如 AES-GCM）和经过审查的密钥封装/协商实现；禁止自创算法、固定 nonce、前端硬编码长期共享密钥。协议 envelope 版本化并含 `keyId`、nonce、密文和认证 tag；密钥来自受保护 key management，支持轮换与短期交叠。
-- AEAD 防篡改不等于防重放。请求需有时间窗和唯一 request ID，并在共享存储中执行有 TTL 的重放检查；无法提供可靠重放检查时，不宣称防重放。
-- 解密失败、认证 tag 错误、过期 key 和重放请求应明确拒绝；密文、明文敏感字段、密钥及 token 不写日志。限制 payload 大小、算法版本和解密尝试频率。
-- 先以受控客户端/endpoint 建立互操作测试和协议版本；密钥交换方案、具体 KMS 与客户端 SDK 在实现阶段经安全评审后定稿。
+- v1 范围限定为 `application/json` request body 与统一 response envelope。Route、query string、普通 header、HTTP status 和协议元数据仍可见；敏感值不得放入 URL。文件流/多段上传与 SignalR payload 不自动进入此机制。
+- 使用 AES-GCM（12-byte nonce、16-byte tag）和版本 1 JSON envelope：`version`、`keyId`、32 个十六进制字符形式的 `requestId`（GUID `N` 格式）、Unix 秒 `issuedAt`、Base64 `nonce` / `ciphertext` / `tag`。请求 AAD 为 UTF-8 的换行分隔字段：`spark-payload`、版本、`request`、大写 HTTP method、原始 escaped path-and-query、key ID、request ID、issuedAt、`0`；响应使用 `response` 和实际 HTTP status。客户端必须使用与服务端完全一致的 path-and-query 字符串。
+- Host 提供 `ISparkPayloadKeyProvider`，返回 16/24/32-byte AES key；框架不内置密钥、密钥交换、KMS 或客户端 SDK。未知 key 拒绝请求；提供器/存储遇到暂时故障应抛出 `SparkPayloadProtectionUnavailableException`，中间件 fail-closed 并返回 503。生产环境必须通过受保护配置注入密钥并设计轮换/短期重叠。
+- AEAD 防篡改不等于防重放。默认容许时钟偏差为两分钟；请求按 `keyId:requestId` 在成功解密后，通过 Host 提供的 `ISparkPayloadReplayStore` 原子登记至接受窗口结束。多实例部署必须使用共享、原子且具 TTL 的存储；没有可靠实现不得启用该功能。
+- 密文载荷默认上限 1 MiB（可配置至 16 MiB）；请求 envelope 的 wire size 另受限。解密失败/过期/重放返回未加密 400，超限返回 413，provider 故障返回 503；认证/授权短路响应保持未加密。标记 endpoint 的成功和业务错误 JSON envelope 均加密；204/205/304 不带响应体，401/403 响应保持原样。
+- 中间件会清理临时请求明文、响应明文缓冲和复制的密钥；不得记录请求/响应内容、密钥或 token。该机制没有内置密钥协商，也不隐藏路由、query、header 或 status，客户端需以受控协议实现配套互操作。
 
 ### 6.6 Localization
 

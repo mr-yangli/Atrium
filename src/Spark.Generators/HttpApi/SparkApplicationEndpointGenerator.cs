@@ -16,6 +16,7 @@ public sealed class SparkApplicationEndpointGenerator : IIncrementalGenerator
 {
     private const string ApplicationServiceMetadataName = "Spark.AspNetCore.HttpApi.IApplicationService";
     private const string RouteAttributeMetadataName = "Spark.AspNetCore.HttpApi.SparkRouteAttribute";
+    private const string PayloadProtectionMetadataName = "Spark.AspNetCore.HttpApi.SparkPayloadProtectionAttribute";
     private const string FromRouteMetadataName = "Microsoft.AspNetCore.Mvc.FromRouteAttribute";
     private const string FromQueryMetadataName = "Microsoft.AspNetCore.Mvc.FromQueryAttribute";
     private const string FromBodyMetadataName = "Microsoft.AspNetCore.Mvc.FromBodyAttribute";
@@ -45,6 +46,14 @@ public sealed class SparkApplicationEndpointGenerator : IIncrementalGenerator
         "SPARKAPI003",
         "Application service parameter binding is invalid",
         "Parameter '{0}' on application service method '{1}' must have exactly one supported binding attribute (FromRoute, FromQuery, FromBody, or FromServices), or be a CancellationToken",
+        "Spark.HttpApi",
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor InvalidPayloadProtection = new(
+        "SPARKAPI004",
+        "Payload protection requires a JSON body",
+        "Application service endpoint '{0}' cannot use payload protection without one FromBody parameter",
         "Spark.HttpApi",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -141,6 +150,8 @@ public sealed class SparkApplicationEndpointGenerator : IIncrementalGenerator
                 var parameters = new List<ParameterModel>();
                 var validParameters = true;
                 var bodyParameterCount = 0;
+                var usesPayloadProtection = method.GetAttributes().Any(
+                    attribute => attribute.AttributeClass?.ToDisplayString() == PayloadProtectionMetadataName);
                 foreach (var parameter in method.Parameters)
                 {
                     if (parameter.RefKind != RefKind.None)
@@ -200,6 +211,15 @@ public sealed class SparkApplicationEndpointGenerator : IIncrementalGenerator
                         ReportInvalidService(context, serviceType, method, "route placeholders must match FromRoute parameters, and a method may have at most one FromBody parameter");
                     }
 
+                    continue;
+                }
+
+                if (usesPayloadProtection && bodyParameterCount != 1)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(
+                        InvalidPayloadProtection,
+                        method.Locations.FirstOrDefault(static location => location.IsInSource),
+                        method.Name));
                     continue;
                 }
 
@@ -671,6 +691,13 @@ public sealed class SparkApplicationEndpointGenerator : IIncrementalGenerator
             .Append(".WithName(")
             .Append(SymbolDisplay.FormatLiteral(endpoint.HttpMethod + " " + endpoint.RouteTemplate, quote: true))
             .AppendLine(");");
+
+        if (GetAttributes(endpoint.Method, PayloadProtectionMetadataName).Count > 0)
+        {
+            source.Append("        ")
+                .Append(localName)
+                .AppendLine(".WithMetadata(new global::Spark.AspNetCore.HttpApi.SparkPayloadProtectionAttribute());");
+        }
 
         var authorizations = GetAttributes(endpoint.Method, AuthorizeMetadataName);
         if (!SymbolEqualityComparer.Default.Equals(endpoint.Method.ContainingType, endpoint.ServiceType))

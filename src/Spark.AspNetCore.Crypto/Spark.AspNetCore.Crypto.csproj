@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Spark.AspNetCore.Crypto</PackageId>
+    <Description>Opt-in AES-GCM request and response payload protection for Spark ASP.NET Core endpoints.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\Spark.AspNetCore\Spark.AspNetCore.csproj" />
+  </ItemGroup>
+</Project>

@@ -23,5 +23,6 @@
     <ProjectReference Include="..\..\src\Spark.ObjectMapping\Spark.ObjectMapping.csproj" />
     <ProjectReference Include="..\..\src\Spark.ObjectMapping.Mapperly\Spark.ObjectMapping.Mapperly.csproj" />
     <ProjectReference Include="..\..\src\Spark.AspNetCore\Spark.AspNetCore.csproj" />
+    <ProjectReference Include="..\..\src\Spark.AspNetCore.Crypto\Spark.AspNetCore.Crypto.csproj" />
   </ItemGroup>
 </Project>
