@@ -51,6 +51,7 @@
 | 定时/后台作业 | QuickJob 调度器、重试、并发门、`IJobStore` 接缝 | Host 生命周期适配、作用域执行器、可选 QuickSql 持久化 JobStore |
 | Redis | QuickRedis 客户端 | 缓存适配、分布式协调适配；按需引用 |
 | HTTP API | ASP.NET Core | 应用服务 API 源生成器、统一响应/异常管线、权限元数据 |
+| 对象映射 | `Spark.ObjectMapping` 强类型 mapper 契约和显式 DI 注册 | 编译期映射生成、编译诊断及复杂映射指南 |
 | 用户与令牌 | ASP.NET Core JWT Bearer 等底层组件 | 不依赖 Identity 的用户/角色/权限模型、令牌签发和 refresh token 生命周期 |
 | 消息队列 | 尚无仓库内 RabbitMQ 框架模块 | 本地传输、RabbitMQ 适配、重试/DLQ、Outbox/Inbox |
 | 对象存储 | 尚无仓库内存储模块 | MinIO、阿里云 OSS、本地 provider 与私有访问策略 |
@@ -415,6 +416,7 @@ QuickSql 普通 `AddQuickSqlOrm` 使用运行时实体注册表；`AddQuickSqlOr
 - Create/Update 请求只映射允许客户端写入的字段；聚合标识、租户、创建者、权限状态等由服务端上下文或领域方法维护，禁止“整 DTO 覆盖实体”。
 - 读侧大结果集优先通过 QuickSql 支持的投影直接取 DTO 所需列，避免先完整物化实体再逐行映射。QuickSql 查询不是 `IQueryable<T>`，不以 AutoMapper `ProjectTo` 作为框架查询方案；需要自定义投影时用 QuickSql 支持的投影或手写查询适配。
 - 映射执行不承担验证、授权、数据库持久化或隐式副作用；映射规则应可单测并保持确定性。
+- 当前 `Spark.ObjectMapping` 提供 `ISparkObjectMapper<TSource, TDestination>` 和 `AddSparkObjectMapper<TSource, TDestination, TMapper>` 显式 scoped 注册；同一源/目标类型重复注册会在装配时失败。源代码生成和编译期映射诊断仍待实现。
 
 ### 5.6 数据验证
 
@@ -761,7 +763,7 @@ public interface IBlobAppService : IApplicationService
 
 ## 14. 分阶段实现与验证建议
 
-除 Phase 1、HTTP 基础行为和验证基础服务已落地部分外，以下列出后续实现顺序。`Spark.Core` 提供 `[DependsOn]`、模块依赖图校验、按依赖顺序执行服务配置阶段、`AddSparkApplication<T>()` 注册入口、Host 托管的异步初始化/逆序关闭、`AddSparkOptions<TOptions>()` 启动校验，以及 `SparkError` / `SparkResult<T>`。`Spark.Validation` 提供 DataAnnotations 和自定义验证器执行服务。`Spark.AspNetCore` 提供统一 envelope、应用结果映射和全局异常处理。实现与测试位于 `src/` 和 `tests/Spark.Core.Tests`。模块扫描目前使用显式依赖属性，不做全程序集扫描；源生成模块清单作为后续优化。
+除 Phase 1、HTTP 基础行为、验证基础服务和强类型映射契约已落地部分外，以下列出后续实现顺序。`Spark.Core` 提供 `[DependsOn]`、模块依赖图校验、按依赖顺序执行服务配置阶段、`AddSparkApplication<T>()` 注册入口、Host 托管的异步初始化/逆序关闭、`AddSparkOptions<TOptions>()` 启动校验，以及 `SparkError` / `SparkResult<T>`。`Spark.Validation` 提供 DataAnnotations 和自定义验证器执行服务。`Spark.ObjectMapping` 提供显式强类型映射契约和 DI 注册。`Spark.AspNetCore` 提供统一 envelope、应用结果映射和全局异常处理。实现与测试位于 `src/` 和 `tests/Spark.Core.Tests`。模块扫描目前使用显式依赖属性，不做全程序集扫描；源生成模块清单和映射实现作为后续优化。
 
 按功能跟踪的可勾选实现进度见 [todo.md](./todo.md)；本节保留目标阶段和架构验证建议。
 

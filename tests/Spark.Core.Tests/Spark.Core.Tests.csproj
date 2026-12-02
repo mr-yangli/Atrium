@@ -15,6 +15,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Spark.Core\Spark.Core.csproj" />
     <ProjectReference Include="..\..\src\Spark.Validation\Spark.Validation.csproj" />
+    <ProjectReference Include="..\..\src\Spark.ObjectMapping\Spark.ObjectMapping.csproj" />
     <ProjectReference Include="..\..\src\Spark.AspNetCore\Spark.AspNetCore.csproj" />
   </ItemGroup>
 </Project>

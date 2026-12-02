@@ -4,18 +4,19 @@
 
 ## 已完成
 
-- [x] 建立 .NET 11 解决方案及 `Spark.Core` / `Spark.AspNetCore` 项目骨架。
+- [x] 建立 .NET 11 解决方案及 Core、Validation、ObjectMapping、ASP.NET Core 项目骨架。
 - [x] 实现模块依赖图、依赖顺序及循环依赖检查。
 - [x] 实现模块服务配置阶段、异步启动/关闭生命周期和 Host 托管。
 - [x] 实现 `AddSparkOptions<TOptions>`、默认 section 名推导、显式 section 覆盖和启动期校验。
 - [x] 实现 `SparkError` / `SparkResult<T>` 基础结果契约。
 - [x] 实现统一 HTTP envelope、应用结果映射和全局异常处理。
+- [x] 实现显式强类型对象映射契约、scoped DI 注册及重复映射检测。
 - [x] 启用 `runtime-async=on` 默认编译特性。
 
 ## Phase 2 — HTTP API、映射、验证与 Scalar
 
 - [ ] 实现应用服务 API 源生成器、路由生成、参数绑定和授权元数据。
-- [ ] 实现对象映射抽象及强类型映射生成。
+- [ ] 实现对象映射源生成器和缺失/不兼容映射的编译诊断。
 - [x] 建立 DataAnnotations/自定义验证器抽象、执行服务和结构化 400 错误映射。
 - [ ] 将验证服务接入动态 API 生成管线，并补齐嵌套对象/定位消息支持。
 - [ ] 实现可选请求/响应载荷加解密及协议安全测试。
