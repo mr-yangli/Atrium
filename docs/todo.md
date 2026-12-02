@@ -11,7 +11,7 @@
 - [x] 实现 `SparkError` / `SparkResult<T>` 基础结果契约。
 - [x] 实现统一 HTTP envelope、应用结果映射和全局异常处理。
 - [x] 实现显式强类型对象映射契约、scoped DI 注册及重复映射检测。
-- [x] 新增 `Spark.ObjectMapping.Mapperly` 并验证 Mapperly 生成器及 analyzer 依赖传递。
+- [x] 新增 `Spark.ObjectMapping.Mapperly`，生成 Mapperly 实现及 `AddSparkObjectMappers()` 编译期注册扩展。
 - [x] 启用 `runtime-async=on` 默认编译特性。
 
 ## Phase 2 — HTTP API、映射、验证与 Scalar

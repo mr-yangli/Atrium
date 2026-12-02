@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="src/Spark.Core/Spark.Core.csproj" />
+  <Project Path="src/Spark.Generators/Spark.Generators.csproj" />
   <Project Path="src/Spark.Validation/Spark.Validation.csproj" />
   <Project Path="src/Spark.ObjectMapping/Spark.ObjectMapping.csproj" />
   <Project Path="src/Spark.ObjectMapping.Mapperly/Spark.ObjectMapping.Mapperly.csproj" />

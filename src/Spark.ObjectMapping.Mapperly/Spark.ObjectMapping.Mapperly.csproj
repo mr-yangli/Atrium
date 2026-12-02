@@ -7,7 +7,18 @@
   <ItemGroup>
     <None Include="README.md" Pack="true" PackagePath="\" />
     <ProjectReference Include="..\Spark.ObjectMapping\Spark.ObjectMapping.csproj" />
+    <ProjectReference Include="..\Spark.Generators\Spark.Generators.csproj" ReferenceOutputAssembly="false">
+      <PrivateAssets>all</PrivateAssets>
+    </ProjectReference>
     <!-- Compile and analyzer assets must flow to consumers so the package enables Mapperly generation. -->
     <PackageReference Include="Riok.Mapperly" Version="4.3.1" ExcludeAssets="runtime" PrivateAssets="none" />
   </ItemGroup>
+  <Target Name="IncludeSparkGeneratorsInPackage" BeforeTargets="_GetPackageFiles">
+    <ItemGroup>
+      <None Include="$(MSBuildProjectDirectory)\..\Spark.Generators\bin\$(Configuration)\netstandard2.0\Spark.Generators.dll"
+            Pack="true"
+            PackagePath="analyzers/dotnet/cs"
+            Visible="false" />
+    </ItemGroup>
+  </Target>
 </Project>

@@ -4,6 +4,9 @@
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0">
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.13.0" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
@@ -13,6 +16,8 @@
     </PackageReference>
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Spark.Generators\Spark.Generators.csproj"
+                      OutputItemType="Analyzer" />
     <ProjectReference Include="..\..\src\Spark.Core\Spark.Core.csproj" />
     <ProjectReference Include="..\..\src\Spark.Validation\Spark.Validation.csproj" />
     <ProjectReference Include="..\..\src\Spark.ObjectMapping\Spark.ObjectMapping.csproj" />

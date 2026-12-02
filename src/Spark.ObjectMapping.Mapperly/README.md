@@ -15,7 +15,7 @@ public partial class CreateUserMapper : ISparkObjectMapper<CreateUserRequest, Us
 }
 ```
 
-Register each source/destination pair explicitly in the owning module:
+Mapperly generates the mapper implementation. Spark's compile-time generator discovers all concrete `ISparkObjectMapper<,>` implementations and creates one registration method; call it once from the owning module:
 
 ```csharp
 using Spark.Modularity;
@@ -26,8 +26,8 @@ using Spark.ObjectMapping.Mapperly;
 public sealed class OrdersApplicationModule : SparkModule
 {
     public override void ConfigureServices(SparkModuleContext context)
-        => context.Services.AddSparkObjectMapper<CreateUserRequest, UserResponse, CreateUserMapper>();
+        => context.Services.AddSparkObjectMappers();
 }
 ```
 
-The registration is scoped and fails during service configuration if the same pair is registered more than once. No runtime assembly scanning or reflection-based mapping is used. Use Mapperly's ignore attributes to prevent untrusted request fields from overwriting server-controlled state.
+The generated registration is scoped and duplicate source/destination pairs produce a compile-time error. No runtime assembly scanning or reflection-based mapping is used. Use Mapperly's ignore attributes to prevent untrusted request fields from overwriting server-controlled state.

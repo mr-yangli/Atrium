@@ -14,7 +14,7 @@ public sealed class SparkObjectMappingTests
     public void AddSparkObjectMapper_RegistersExplicitStronglyTypedMapper()
     {
         var services = new ServiceCollection();
-        services.AddSparkObjectMapper<CreateUserRequest, UserResponse, CreateUserMapper>();
+        services.AddSparkObjectMappers();
         services.AddSparkApplication<ObjectMappingHostModule>();
         using var provider = services.BuildServiceProvider();
 

@@ -417,7 +417,7 @@ QuickSql 普通 `AddQuickSqlOrm` 使用运行时实体注册表；`AddQuickSqlOr
 - 读侧大结果集优先通过 QuickSql 支持的投影直接取 DTO 所需列，避免先完整物化实体再逐行映射。QuickSql 查询不是 `IQueryable<T>`，不以 AutoMapper `ProjectTo` 作为框架查询方案；需要自定义投影时用 QuickSql 支持的投影或手写查询适配。
 - 映射执行不承担验证、授权、数据库持久化或隐式副作用；映射规则应可单测并保持确定性。
 - `Spark.ObjectMapping` 提供 `ISparkObjectMapper<TSource, TDestination>` 和 `AddSparkObjectMapper<TSource, TDestination, TMapper>` 显式 scoped 注册；同一源/目标类型重复注册会在装配时失败。
-- `Spark.ObjectMapping.Mapperly` 集成稳定版 Riok.Mapperly 源生成器，生成 mapper 的强类型实现并向消费者传递编译期 analyzer，不传递 Mapperly runtime 资产。应用 mapper 实现该接口并声明 `partial Map`；在应用模块中显式注册，禁止运行时扫描。
+- `Spark.ObjectMapping.Mapperly` 集成稳定版 Riok.Mapperly 源生成器及 Spark mapper 注册生成器，生成 mapper 的强类型实现和 `AddSparkObjectMappers()` 注册扩展。应用模块调用一次生成的扩展即可注册当前编译中的 mapper；重复源/目标类型在编译期报错，不做运行时扫描。
 
 ```csharp
 [Mapper]
@@ -429,7 +429,7 @@ public partial class CreateUserMapper : ISparkObjectMapper<CreateUserRequest, Us
 }
 
 public override void ConfigureServices(SparkModuleContext context)
-    => context.Services.AddSparkObjectMapper<CreateUserRequest, UserResponse, CreateUserMapper>();
+    => context.Services.AddSparkObjectMappers();
 ```
 
 ### 5.6 数据验证
