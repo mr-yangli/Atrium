@@ -474,13 +474,15 @@ Forwarded headers / request limits
 → tenant resolution and validation
 → authentication (JWT)
 → authorization (permission policy)
+→ ASP.NET Core rate limiter
 → optional SparkPayloadProtection
+→ optional Spark idempotency replay
 → inner Spark exception/envelope handler
 → generated endpoint + request DTO validation + scoped UoW
 → response mapping
 ```
 
-载荷保护中间件需在 routing/authorization 之后、内层 `UseSparkExceptionHandler()` 之前注册：它只处理已匹配且标记的 endpoint，并捕获内层异常处理器生成的成功/业务错误 envelope 后加密。若还需处理 routing、tenant 或 authentication 等前置中间件抛出的异常，应在载荷保护之前额外注册外层 `UseSparkExceptionHandler()`；认证/授权的短路响应仍保持未加密。租户解析不能信任任意请求头直接切换数据；允许客户端选择租户时，必须在认证后验证用户成员关系。
+按此顺序配置 `UseSparkRateLimiter()`（必须在 routing 后；使用主体 partition 时应在 authentication 后）、`UseSparkPayloadProtection()`、`UseSparkIdempotency()` 和内层 `UseSparkExceptionHandler()`。载荷保护先解密，使幂等摘要基于解密后的请求，并在响应回程加密已缓存的明文 envelope。内层异常处理器应位于幂等 middleware 内部，使 endpoint 的验证/业务错误也可重放；可在 routing 前另注册外层异常处理器，覆盖前置管线及幂等 provider 错误。认证/授权短路响应仍不加密。租户解析不能信任任意请求头直接切换数据；允许客户端选择租户时，必须在认证后验证用户成员关系。
 
 ### 6.3 统一响应与异常
 
@@ -500,13 +502,13 @@ Forwarded headers / request limits
 
 HTTP status 仍需真实表达成功、未认证、无权、资源不存在、冲突、限流、服务不可用等语义；envelope 不可被用来把所有失败伪装成 200。OpenAPI 对 envelope 和错误结果提供一致 schema。
 
-`Spark.AspNetCore` 提供 `SparkApiEnvelope<T>`、`SparkResult<T>.ToApiResult(...)` 和 `SparkExceptionHandler`。业务结果默认失败映射为 400，可显式指定 4xx/5xx；未处理异常记录完整服务端日志，但响应只返回通用 500 错误和 trace ID。Host 需注册 `SparkAspNetCoreModule` 并调用 `UseSparkExceptionHandler()`；启用载荷保护时，建议在载荷保护前后各注册一次，分别覆盖前置管线异常和加密 endpoint 的业务错误 envelope。
+`Spark.AspNetCore` 提供 `SparkApiEnvelope<T>`、`SparkResult<T>.ToApiResult(...)`、`SparkApiResponseWriter` 和 `SparkExceptionHandler`。`SparkHttpException` 可明确指定安全的 4xx/5xx 错误映射；验证失败和可识别的坏请求映射为 400/相应客户端状态，未知异常记录完整服务端日志但仅返回通用 500 和 trace ID。错误 writer 会清除已有响应并添加 `Cache-Control: no-store`。业务结果默认失败映射为 400，可显式指定 4xx/5xx；Host 需注册 `SparkAspNetCoreModule` 并调用 `UseSparkExceptionHandler()`。
 
 ### 6.4 OpenAPI 与 Scalar
 
 `Spark.AspNetCore.Scalar` 基于 ASP.NET Core 原生 `Microsoft.AspNetCore.OpenApi` 生成器和 `Scalar.AspNetCore` UI，不引入 Swashbuckle 或 Swagger UI。Host 调用 `AddSparkOpenApi()` 注册共享文档，并在映射完各模块 endpoint 后调用 `MapSparkOpenApi()` 暴露 JSON 文档和 Scalar 页面；默认文档名为 `v1`，默认路径为 `/openapi/{documentName}.json` 和 `/scalar`。该实现聚合同一 Host endpoint datasource 中所有已映射模块的 endpoints。Host 可按环境有条件映射文档端点，生产默认不应无意开放 API schema。
 
-动态 API 自动生成 tag、统一 envelope 的 200/400/500 response metadata；有授权要求的 endpoint 另标注 401/403。业务契约可用 `[SparkApiOperation("Users", "Create a user", Description = "...")]` 定义稳定 tag、summary 和详细说明；没有显式 tag 时按应用服务接口名推导。输入 DTO schema 由 Minimal API 的 `[FromBody]` 参数推导。模块可通过 `AddSparkOpenApiDocumentTransformer<TTransformer>()` 向共享文档贡献安全方案、公共说明、版本信息等文档转换逻辑；认证模块应负责注册与其实际认证方案一致的 security scheme，不能只在 Scalar UI 中预填 token。分页等业务响应需由 operation metadata/模块 transformer 显式补充，不能从通用 envelope 自动猜测。
+动态 API 自动生成 tag、统一 envelope 的 200/400/500 response metadata；有授权要求的 endpoint 另标注 401/403。`[SparkRateLimit]` 会补充 429 metadata，`[SparkIdempotent]` 会补充 409/413/503 metadata。业务契约可用 `[SparkApiOperation("Users", "Create a user", Description = "...")]` 定义稳定 tag、summary 和详细说明；没有显式 tag 时按应用服务接口名推导。输入 DTO schema 由 Minimal API 的 `[FromBody]` 参数推导。模块可通过 `AddSparkOpenApiDocumentTransformer<TTransformer>()` 向共享文档贡献安全方案、公共说明、版本信息等文档转换逻辑；认证模块应负责注册与其实际认证方案一致的 security scheme，不能只在 Scalar UI 中预填 token。分页等业务响应需由 operation metadata/模块 transformer 显式补充，不能从通用 envelope 自动猜测。
 
 ```csharp
 builder.Services.AddSparkOpenApi();
@@ -548,9 +550,10 @@ if (app.Environment.IsDevelopment())
 `Spark.AspNetCore` 基于 ASP.NET Core 限流能力提供可声明的 endpoint policy，不自行实现计数算法：
 
 - 匿名请求可按来源地址和 endpoint 做粗粒度保护；认证后按用户/租户/endpoint 应用配额。租户维度只能使用已解析并验证的 `ICurrentTenant`，不能信任客户端任意提交的 tenant key。
-- 登录、refresh token、短信验证码和高成本查询使用独立策略；限流响应返回 429 和适当的 `Retry-After`，不泄露用户是否存在等敏感信息。
-- 单实例内存限流不等于集群全局配额；多实例如需全局限制，必须选定共享协调实现并定义其故障策略。高基数用户/租户 key 需设置容量和过期上限。
-- 非幂等写命令可按 endpoint 选择支持 `Idempotency-Key`；键按已认证主体/租户/操作范围隔离，并绑定请求内容摘要。同一键不同内容返回冲突；结果记录与业务写入需在同一数据库事务内提交，避免“已写业务但没记幂等键”。不是所有 API 都强制启用。
+- 通过 `AddSparkRateLimiting(...)` 注册 ASP.NET Core 原生策略，或用 `AddSparkFixedWindowRateLimitPolicy(...)` 快速注册 fixed-window；应用服务方法使用 `[SparkRateLimit("policy-name")]` 生成 endpoint policy metadata，并在 routing 后调用 `UseSparkRateLimiter()`。拒绝响应使用标准 envelope、HTTP 429 和 limiter 提供的 `Retry-After`。登录、refresh token、短信验证码和高成本查询应使用互相独立的策略。
+- 仅使用经验证的身份/tenant context 或受信任的来源地址构造 partition key；不要直接采用客户端 tenant header。避免无界高基数 key。ASP.NET Core 默认 limiter 是单进程协调，不等于集群全局配额；多实例全局限制仍需显式选择共享协调实现并定义故障策略。
+- `[SparkIdempotent]` 仅为选定写 endpoint 启用 `Idempotency-Key`。Host 必须调用 `AddSparkIdempotency()`，并注册 `ISparkIdempotencyStore` 与 `ISparkIdempotencyPartitionResolver`；缺失 key 返回 400、处理中或同 key 不同请求返回 409、store 故障 fail-closed 返回 503。partition resolver 必须使用已认证主体/已验证 tenant 等受信任 scope；store 要原子比较 SHA-256 请求摘要并获取 key。摘要绑定 method、Host、escaped path/query、Content-Type、Accept/Accept-Encoding/Accept-Language/Content-Encoding 与有界请求 body；默认请求/响应 body 上限各 1 MiB，配置上限各 64 MiB。响应快照重放 status、body、Content-Type 及有限的安全 header；不支持 `Set-Cookie` 响应。
+- store 的完成记录必须与业务写入处于同一个数据库事务，避免“业务已写但未记录幂等键”。本阶段只定义 middleware 与 provider 契约，不提供内存成功回退，也尚无 QuickSql/UoW 持久化适配器；在能证明同库事务原子性之前，不能将自定义 store 宣称为生产级 exactly-once 保证。获取后发生不确定错误时该 key 保持处理中直至 provider 的保留期限到期，降低重复执行风险；保留期过后同一 key 可再次执行。QuickSql/UoW 集成仍是后续工作。
 
 ## 7. 自定义 JWT 认证与权限授权
 

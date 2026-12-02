@@ -467,20 +467,12 @@ public sealed class SparkPayloadProtectionMiddleware(
         string code,
         string message,
         CancellationToken cancellationToken)
-    {
-        var response = context.Response;
-        response.Clear();
-        response.StatusCode = statusCode;
-        response.ContentType = SparkPayloadProtectionProtocol.MediaType;
-        response.Headers.CacheControl = "no-store";
-
-        var body = JsonSerializer.SerializeToUtf8Bytes(
-            SparkApiEnvelope<object?>.Failed(code, message, context.TraceIdentifier),
-            SerializerOptions);
-        response.ContentLength = body.Length;
-        await response.Body.WriteAsync(body, cancellationToken).ConfigureAwait(false);
-        CryptographicOperations.ZeroMemory(body);
-    }
+        => await SparkApiResponseWriter.WriteFailureAsync(
+            context,
+            statusCode,
+            code,
+            message,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
 
     private sealed class PayloadTooLargeException : Exception;
 

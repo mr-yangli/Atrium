@@ -18,6 +18,8 @@ public sealed class SparkApplicationEndpointGenerator : IIncrementalGenerator
     private const string RouteAttributeMetadataName = "Spark.AspNetCore.HttpApi.SparkRouteAttribute";
     private const string ApiOperationMetadataName = "Spark.AspNetCore.HttpApi.SparkApiOperationAttribute";
     private const string PayloadProtectionMetadataName = "Spark.AspNetCore.HttpApi.SparkPayloadProtectionAttribute";
+    private const string RateLimitMetadataName = "Spark.AspNetCore.HttpApi.SparkRateLimitAttribute";
+    private const string IdempotentMetadataName = "Spark.AspNetCore.HttpApi.SparkIdempotentAttribute";
     private const string FromRouteMetadataName = "Microsoft.AspNetCore.Mvc.FromRouteAttribute";
     private const string FromQueryMetadataName = "Microsoft.AspNetCore.Mvc.FromQueryAttribute";
     private const string FromBodyMetadataName = "Microsoft.AspNetCore.Mvc.FromBodyAttribute";
@@ -55,6 +57,14 @@ public sealed class SparkApplicationEndpointGenerator : IIncrementalGenerator
         "SPARKAPI004",
         "Payload protection requires a JSON body",
         "Application service endpoint '{0}' cannot use payload protection without one FromBody parameter",
+        "Spark.HttpApi",
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor InvalidRateLimit = new(
+        "SPARKAPI005",
+        "Rate limit policy name is invalid",
+        "Application service endpoint '{0}' must specify a non-empty rate-limit policy name",
         "Spark.HttpApi",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -151,6 +161,20 @@ public sealed class SparkApplicationEndpointGenerator : IIncrementalGenerator
                 var parameters = new List<ParameterModel>();
                 var validParameters = true;
                 var bodyParameterCount = 0;
+                var rateLimitAttribute = method.GetAttributes()
+                    .FirstOrDefault(attribute =>
+                        attribute.AttributeClass?.ToDisplayString() == RateLimitMetadataName);
+                var rateLimitPolicy = rateLimitAttribute?.ConstructorArguments
+                    .ElementAtOrDefault(0).Value as string;
+                if (rateLimitAttribute is not null && string.IsNullOrWhiteSpace(rateLimitPolicy))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(
+                        InvalidRateLimit,
+                        method.Locations.FirstOrDefault(static location => location.IsInSource),
+                        method.Name));
+                    continue;
+                }
+
                 var usesPayloadProtection = method.GetAttributes().Any(
                     attribute => attribute.AttributeClass?.ToDisplayString() == PayloadProtectionMetadataName);
                 foreach (var parameter in method.Parameters)
@@ -694,6 +718,23 @@ public sealed class SparkApplicationEndpointGenerator : IIncrementalGenerator
             .Append(SymbolDisplay.FormatLiteral(endpoint.HttpMethod + " " + endpoint.RouteTemplate, quote: true))
             .AppendLine(");");
 
+        var rateLimitAttribute = GetAttributes(endpoint.Method, RateLimitMetadataName).FirstOrDefault();
+        if (rateLimitAttribute?.ConstructorArguments.ElementAtOrDefault(0).Value is string rateLimitPolicy)
+        {
+            source.Append("        ")
+                .Append(localName)
+                .Append(".RequireRateLimiting(")
+                .Append(SymbolDisplay.FormatLiteral(rateLimitPolicy, quote: true))
+                .AppendLine(");");
+        }
+
+        if (GetAttributes(endpoint.Method, IdempotentMetadataName).Count > 0)
+        {
+            source.Append("        ")
+                .Append(localName)
+                .AppendLine(".WithMetadata(new global::Spark.AspNetCore.HttpApi.SparkIdempotentAttribute());");
+        }
+
         AppendOpenApiMetadata(source, endpoint, localName);
 
         if (GetAttributes(endpoint.Method, PayloadProtectionMetadataName).Count > 0)
@@ -785,6 +826,26 @@ public sealed class SparkApplicationEndpointGenerator : IIncrementalGenerator
             .Append("        ")
             .Append(localName)
             .AppendLine(".Produces<global::Spark.AspNetCore.Http.SparkApiEnvelope<object?>>(global::Microsoft.AspNetCore.Http.StatusCodes.Status500InternalServerError);");
+
+        if (GetAttributes(endpoint.Method, RateLimitMetadataName).Count > 0)
+        {
+            source.Append("        ")
+                .Append(localName)
+                .AppendLine(".Produces<global::Spark.AspNetCore.Http.SparkApiEnvelope<object?>>(global::Microsoft.AspNetCore.Http.StatusCodes.Status429TooManyRequests);");
+        }
+
+        if (GetAttributes(endpoint.Method, IdempotentMetadataName).Count > 0)
+        {
+            source.Append("        ")
+                .Append(localName)
+                .AppendLine(".Produces<global::Spark.AspNetCore.Http.SparkApiEnvelope<object?>>(global::Microsoft.AspNetCore.Http.StatusCodes.Status409Conflict);")
+                .Append("        ")
+                .Append(localName)
+                .AppendLine(".Produces<global::Spark.AspNetCore.Http.SparkApiEnvelope<object?>>(global::Microsoft.AspNetCore.Http.StatusCodes.Status413PayloadTooLarge);")
+                .Append("        ")
+                .Append(localName)
+                .AppendLine(".Produces<global::Spark.AspNetCore.Http.SparkApiEnvelope<object?>>(global::Microsoft.AspNetCore.Http.StatusCodes.Status503ServiceUnavailable);");
+        }
 
         var requiresAuthorization = GetAttributes(endpoint.Method, AuthorizeMetadataName).Count > 0
             || GetAttributes(endpoint.ServiceType, AuthorizeMetadataName).Count > 0;

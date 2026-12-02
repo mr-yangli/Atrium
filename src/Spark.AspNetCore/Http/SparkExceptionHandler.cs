@@ -19,16 +19,54 @@ public sealed class SparkExceptionHandler(ILogger<SparkExceptionHandler> logger)
 
         if (exception is SparkValidationException validationException)
         {
-            httpContext.Response.Clear();
-            httpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
-            await httpContext.Response.WriteAsJsonAsync(
-                new SparkApiEnvelope<IReadOnlyList<SparkValidationError>>(
-                    false,
-                    SparkValidationException.ErrorCode,
-                    SparkValidationException.PublicMessage,
-                    validationException.Errors,
-                    httpContext.TraceIdentifier),
+            await SparkApiResponseWriter.WriteFailureAsync(
+                httpContext,
+                StatusCodes.Status400BadRequest,
+                SparkValidationException.ErrorCode,
+                SparkValidationException.PublicMessage,
+                validationException.Errors,
                 cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+
+        if (exception is SparkHttpException httpException)
+        {
+            if (httpException.StatusCode >= StatusCodes.Status500InternalServerError)
+            {
+                logger.LogError(
+                    exception,
+                    "Application HTTP exception. Code: {Code}; TraceId: {TraceId}",
+                    httpException.Code,
+                    httpContext.TraceIdentifier);
+            }
+
+            await SparkApiResponseWriter.WriteFailureAsync(
+                httpContext,
+                httpException.StatusCode,
+                httpException.Code,
+                httpException.PublicMessage,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+
+        if (exception is BadHttpRequestException badRequest
+            && badRequest.StatusCode is >= StatusCodes.Status400BadRequest
+                and < StatusCodes.Status500InternalServerError)
+        {
+            var (code, message) = badRequest.StatusCode switch
+            {
+                StatusCodes.Status413PayloadTooLarge =>
+                    ("PayloadTooLarge", "The request body exceeds the allowed size."),
+                StatusCodes.Status415UnsupportedMediaType =>
+                    ("UnsupportedMediaType", "The request content type is not supported."),
+                _ => ("RequestRejected", "The request could not be processed.")
+            };
+            await SparkApiResponseWriter.WriteFailureAsync(
+                httpContext,
+                badRequest.StatusCode,
+                code,
+                message,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
             return true;
         }
 
@@ -37,14 +75,12 @@ public sealed class SparkExceptionHandler(ILogger<SparkExceptionHandler> logger)
             "Unhandled request exception. TraceId: {TraceId}",
             httpContext.TraceIdentifier);
 
-        httpContext.Response.Clear();
-        httpContext.Response.StatusCode = StatusCodes.Status500InternalServerError;
-        await httpContext.Response.WriteAsJsonAsync(
-            SparkApiEnvelope<object?>.Failed(
-                "InternalServerError",
-                "An unexpected error occurred.",
-                httpContext.TraceIdentifier),
-            cancellationToken).ConfigureAwait(false);
+        await SparkApiResponseWriter.WriteFailureAsync(
+            httpContext,
+            StatusCodes.Status500InternalServerError,
+            "InternalServerError",
+            "An unexpected error occurred.",
+            cancellationToken: cancellationToken).ConfigureAwait(false);
         return true;
     }
 }

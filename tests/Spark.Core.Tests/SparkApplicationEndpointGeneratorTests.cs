@@ -306,6 +306,109 @@ public sealed class SparkApplicationEndpointGeneratorTests
             generatedSource);
     }
 
+    [Fact]
+    public void Generator_AddsRateLimitAndIdempotencyEndpointMetadata()
+    {
+        const string source = """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            namespace Spark.AspNetCore.HttpApi
+            {
+                public interface IApplicationService { }
+                [AttributeUsage(AttributeTargets.Method)]
+                public sealed class SparkRouteAttribute(string method, string template) : Attribute
+                {
+                    public string Method { get; } = method;
+                    public string Template { get; } = template;
+                }
+                [AttributeUsage(AttributeTargets.Method)]
+                public sealed class SparkRateLimitAttribute(string policyName) : Attribute
+                {
+                    public string PolicyName { get; } = policyName;
+                }
+                [AttributeUsage(AttributeTargets.Method)]
+                public sealed class SparkIdempotentAttribute : Attribute { }
+            }
+
+            namespace Microsoft.AspNetCore.Mvc
+            {
+                [AttributeUsage(AttributeTargets.Parameter)]
+                public sealed class FromBodyAttribute : Attribute { }
+            }
+
+            namespace Demo
+            {
+                public sealed class Request { }
+                public interface IWriteService : Spark.AspNetCore.HttpApi.IApplicationService
+                {
+                    [Spark.AspNetCore.HttpApi.SparkRoute("POST", "/writes")]
+                    [Spark.AspNetCore.HttpApi.SparkRateLimit("writes")]
+                    [Spark.AspNetCore.HttpApi.SparkIdempotent]
+                    Task<string> CreateAsync(
+                        [Microsoft.AspNetCore.Mvc.FromBody] Request request,
+                        CancellationToken cancellationToken);
+                }
+            }
+            """;
+
+        var result = RunGenerator(source).GetRunResult();
+        Assert.Empty(result.Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var generatedSource = Assert.Single(result.Results.Single().GeneratedSources)
+            .SourceText.ToString();
+
+        Assert.Contains(".RequireRateLimiting(\"writes\");", generatedSource);
+        Assert.Contains(
+            ".WithMetadata(new global::Spark.AspNetCore.HttpApi.SparkIdempotentAttribute());",
+            generatedSource);
+        Assert.Contains(
+            ".Produces<global::Spark.AspNetCore.Http.SparkApiEnvelope<object?>>(global::Microsoft.AspNetCore.Http.StatusCodes.Status429TooManyRequests);",
+            generatedSource);
+        Assert.Contains(
+            ".Produces<global::Spark.AspNetCore.Http.SparkApiEnvelope<object?>>(global::Microsoft.AspNetCore.Http.StatusCodes.Status503ServiceUnavailable);",
+            generatedSource);
+    }
+
+    [Fact]
+    public void Generator_ReportsEmptyRateLimitPolicyName()
+    {
+        const string source = """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            namespace Spark.AspNetCore.HttpApi
+            {
+                public interface IApplicationService { }
+                [AttributeUsage(AttributeTargets.Method)]
+                public sealed class SparkRouteAttribute(string method, string template) : Attribute
+                {
+                    public string Method { get; } = method;
+                    public string Template { get; } = template;
+                }
+                [AttributeUsage(AttributeTargets.Method)]
+                public sealed class SparkRateLimitAttribute(string policyName) : Attribute { }
+            }
+
+            namespace Demo
+            {
+                public interface IWriteService : Spark.AspNetCore.HttpApi.IApplicationService
+                {
+                    [Spark.AspNetCore.HttpApi.SparkRoute("GET", "/writes")]
+                    [Spark.AspNetCore.HttpApi.SparkRateLimit("")]
+                    Task<string> GetAsync(CancellationToken cancellationToken);
+                }
+            }
+            """;
+
+        var diagnostic = Assert.Single(
+            RunGenerator(source).GetRunResult().Diagnostics,
+            static item => item.Id == "SPARKAPI005");
+
+        Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
+    }
+
     private static GeneratorDriver RunGenerator(string source)
     {
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
