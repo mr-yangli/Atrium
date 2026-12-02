@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Spark.Data</PackageId>
+    <Description>Provider-neutral data filter, soft-delete, and auditing entity contracts for Spark.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Spark.Core\Spark.Core.csproj" />
+  </ItemGroup>
+</Project>

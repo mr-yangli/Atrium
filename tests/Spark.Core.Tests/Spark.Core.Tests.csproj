@@ -29,5 +29,14 @@
     <ProjectReference Include="..\..\src\Spark.MultiTenancy.Abstractions\Spark.MultiTenancy.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Spark.MultiTenancy\Spark.MultiTenancy.csproj" />
     <ProjectReference Include="..\..\src\Spark.Caching\Spark.Caching.csproj" />
+    <ProjectReference Include="..\..\src\Spark.Data\Spark.Data.csproj" />
+    <ProjectReference Include="..\..\src\Spark.QuickSql\Spark.QuickSql.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Tenant isolation has to be proven against a live database, not a mock of the ORM. -->
+    <PackageReference Include="QuickSql.Providers.Sqlite" Version="11.0.0" />
+    <PackageReference Include="QuickId" Version="11.0.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
+    <PackageReference Include="QuickSql.Generators" Version="11.0.0" />
   </ItemGroup>
 </Project>

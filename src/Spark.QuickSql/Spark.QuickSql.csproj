@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Spark.QuickSql</PackageId>
+    <Description>QuickSql integration for Spark: tenant routing, query filters, and audited writes.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Spark.Core\Spark.Core.csproj" />
+    <ProjectReference Include="..\Spark.Data\Spark.Data.csproj" />
+    <ProjectReference Include="..\Spark.Security\Spark.Security.csproj" />
+    <ProjectReference Include="..\Spark.MultiTenancy.Abstractions\Spark.MultiTenancy.Abstractions.csproj" />
+    <PackageReference Include="QuickSql.Core" Version="11.0.0" />
+    <PackageReference Include="QuickId" Version="11.0.0" />
+  </ItemGroup>
+</Project>
