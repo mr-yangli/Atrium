@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/Spark.Core/Spark.Core.csproj" />
+  <Project Path="src/Spark.AspNetCore/Spark.AspNetCore.csproj" />
+  <Project Path="tests/Spark.Core.Tests/Spark.Core.Tests.csproj" />
+</Solution>

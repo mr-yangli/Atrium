@@ -1,0 +1,811 @@
+# Spark 模块化单体框架架构设计
+
+> 状态：架构持续演进；当前已实现 `Spark.Core` 模块骨架、Options 启动校验、基础错误/结果契约，以及 `Spark.AspNetCore` 统一 HTTP envelope 和全局异常处理基础。动态 API 等其余能力仍待实现。
+> 项目名称：Spark；框架模块、程序集和 NuGet 包统一使用 `Spark.*` 前缀。
+> 目标运行时：.NET 11，框架运行时项目以 `net11.0` 为基线。
+
+## 1. 目标与边界
+
+建设一个开箱可组合的 ASP.NET Core 模块化单体框架，借鉴 ABP 的模块依赖、生命周期和横切能力组织方式，并以仓库中已有的 QuickSql、QuickJob、QuickRedis、QuickId 为基础集成。所有模块在同一进程、同一部署单元中运行；模块边界用于隔离职责和依赖，不代表微服务边界。
+
+希望应用开发者能够组合模块，声明应用服务和实体，并获得统一的 HTTP API、认证授权、租户上下文、工作单元、事件、审计、配置、后台任务和对象存储能力，而不是先搭一套基础设施。
+
+### 本提案明确不做
+
+- 不把现有独立库合并为单一仓库，也不改动它们的现有源码。
+- 不复刻 ABP 的全部功能，也不依赖 ABP Framework。
+- 不采用 ASP.NET Core Identity；用户、角色、权限和令牌生命周期由框架模块管理。
+- 不使用 Swagger UI；API 文档 UI 使用 Scalar。
+- 不承诺跨 SQL 数据库与 RabbitMQ 的 exactly-once 或分布式事务。
+- 不把 QuickJob 调度器当作消息代理，也不把 RabbitMQ 队列当作定时任务存储。
+- 不在没有基准数据时宣称比其他框架更快。
+
+## 2. 已确认的架构决策
+
+| 主题 | 决策 |
+|---|---|
+| 交付 | 先形成架构文档；实现另行启动 |
+| 形态 | ABP-inspired 模块化单体，同一 ASP.NET Core Host 部署 |
+| 运行时 | 直接面向 .NET 11；采用现代 C# / BCL 特性，但以基准和兼容性结果决定是否启用运行时特性 |
+| ORM | QuickSql；实体 ID 使用 QuickId |
+| 后台作业 | QuickJob 用于 cron、interval、scheduled、on-demand 作业 |
+| 缓存/协调 | QuickRedis 可选接入；不作为持久化队列或 SQL 事务替代品 |
+| 认证 | 自定义用户/角色/权限模型 + JWT Bearer；不依赖 Identity |
+| 租户 | 混合策略：共享数据库与每租户独立数据库按租户配置 |
+| 消息队列 | 本地有界内存队列 + RabbitMQ 持久化生产实现 |
+| 对象映射 | 显式映射契约，优先源代码生成；复杂映射允许手写 |
+| 数据验证 | API 输入验证 + 应用用例验证 + 领域不变量分层执行 |
+| 对象存储 | MinIO provider + 阿里云 OSS 原生 provider + 本地开发实现；各 provider 独立验证 |
+| 短信 | `Spark.Sms` 契约与 `Spark.Sms.Aliyun` provider 分离 |
+| API 文档 | ASP.NET Core OpenAPI 描述 + Scalar UI，不引入 Swagger UI |
+| 性能 | 源代码生成优先、异步与有界并发、低分配；性能数字需经基准验证 |
+
+### 2.1 能力现状与新增工作
+
+仓库已有的库不等于框架模块已经完成：
+
+| 能力 | 可复用基础 | 框架仍需提供 |
+|---|---|---|
+| 数据访问 | QuickSql 多方言、工作单元/变更跟踪、事务、全局过滤器、AOP、实体源生成器 | 框架级 UoW 协调、租户接线与写路径安全约束 |
+| ID | QuickId | 框架默认 ID 生成策略和实体约定 |
+| 定时/后台作业 | QuickJob 调度器、重试、并发门、`IJobStore` 接缝 | Host 生命周期适配、作用域执行器、可选 QuickSql 持久化 JobStore |
+| Redis | QuickRedis 客户端 | 缓存适配、分布式协调适配；按需引用 |
+| HTTP API | ASP.NET Core | 应用服务 API 源生成器、统一响应/异常管线、权限元数据 |
+| 用户与令牌 | ASP.NET Core JWT Bearer 等底层组件 | 不依赖 Identity 的用户/角色/权限模型、令牌签发和 refresh token 生命周期 |
+| 消息队列 | 尚无仓库内 RabbitMQ 框架模块 | 本地传输、RabbitMQ 适配、重试/DLQ、Outbox/Inbox |
+| 对象存储 | 尚无仓库内存储模块 | MinIO、阿里云 OSS、本地 provider 与私有访问策略 |
+| 短信 | 尚无仓库内短信模块 | provider 抽象、模板/签名配置、发送状态与回执处理 |
+| API 文档 UI | OpenAPI/Scalar 可接入 | 模块化 OpenAPI 聚合和 Scalar 配置 |
+
+RabbitMQ、身份模块、对象存储 provider、框架本身都应作为**新建的集成模块**设计；不得在文档中表述为现有 QuickNet 库已具备。
+
+## 3. 总体分层与依赖规则
+
+```text
+                         ┌────────────────────────────┐
+                         │        App Host            │
+                         │ composition / config / run │
+                         └──────────────┬─────────────┘
+                                        │
+                         ┌──────────────▼─────────────┐
+                         │ ASP.NET Core / Scalar / API │
+                         └──────────────┬─────────────┘
+                                        │
+               ┌────────────────────────▼──────────────────────┐
+               │ Application services / validation / policies  │
+               └────────────────────────┬──────────────────────┘
+                                        │ ports/contracts
+               ┌────────────────────────▼──────────────────────┐
+               │ Domain modules / shared kernel / domain events │
+               └────────────────────────────────────────────────┘
+
+     Infrastructure adapters implement application/domain ports:
+     QuickSql | RabbitMQ / local queue | QuickJob | QuickRedis | S3 / local
+```
+
+### 3.1 依赖纪律
+
+1. 领域层不引用 ASP.NET Core、QuickSql、RabbitMQ、S3 SDK 或 Redis 客户端。
+2. 应用层依赖领域模型和明确的应用契约；基础设施实现这些契约。
+3. HTTP/API 层只负责协议、绑定、认证/授权入口和响应映射，不承载业务规则。
+4. 模块之间通过公开的 Contracts/Application 接口或事件协作，不读取对方的 ORM 实体、仓储实现或内部表。
+5. 共享内核只放稳定、跨模块必要的原语（ID、租户/用户标识、时钟、结果/异常类型等），不能成为所有模块的公共杂物箱。
+6. 模块依赖图必须无环；启动时输出/校验模块依赖和缺失 provider，并在启动阶段失败，不延迟到首次业务请求才暴露配置错误。
+7. 单体内部可用进程内调用；需要可靠异步/跨进程扩展的契约应以消息形式显式建模，不把任意模块调用暗中变成 RPC。
+
+### 3.2 模块生命周期
+
+每个模块声明唯一标识、版本、依赖、配置选项和注册入口。Host 收集模块后按依赖图拓扑排序，并用稳定顺序处理同层模块。源生成器优先在编译期生成模块清单；反射扫描只作为受限的开发期兼容方案。
+
+生命周期参考 ABP 的模块配置/应用初始化阶段，并针对本框架收敛为：
+
+1. `PreConfigureServices`：依赖模块可覆写默认选项/约定，禁止在此阶段解析尚未构建的容器。
+2. `ConfigureServices`：注册模块服务、选项、生成器产物和 provider。
+3. `PostConfigureServices`：完成依赖其他模块注册结果的装配；校验配置和必需 provider。
+4. 容器构建后按依赖序执行 `OnPreApplicationInitialization`、`OnApplicationInitialization`、`OnPostApplicationInitialization`；框架异步启动路径提供对应的 `Async` 入口。
+5. 关闭时按依赖逆序调用 `OnApplicationShutdown`（及其异步入口），停止接收新工作并在有界时间内 drain/取消后台消费者。
+
+启动器在首次业务流量前校验缺失依赖、重复模块 ID、依赖环与配置错误。运行期服务不得自行创建第二个根 DI 容器；后台消费者每条消息建立独立 DI scope。
+
+模块可以提供默认注册，但不能静默替换宿主显式选择的 provider。生产启动应校验 JWT 密钥、RabbitMQ 持久化配置、租户路由、对象存储私有设置等必需项。
+
+## 4. 建议的解决方案与模块边界
+
+只把有独立职责、依赖边界或可替换 provider 的能力拆成模块；不要为了对齐 ABP 的包数量而拆包。基础模块由 Host 组合，provider 和按需 HTTP 能力仅在应用启用时引用。可以提供一个默认组合包简化“拿来就用”，但不把所有第三方 SDK 强行传递给应用。
+
+```text
+framework/
+  src/
+    Spark.Core
+    Spark.Generators                 # 单个 analyzer 包；按需生成模块清单、代理、映射和 endpoint
+    Spark.DynamicProxy
+    Spark.Ddd.Domain.Shared
+    Spark.Ddd.Domain
+    Spark.Ddd.Application.Contracts
+    Spark.Ddd.Application
+    Spark.ObjectMapping
+    Spark.Validation
+    Spark.Security
+    Spark.Identity
+    Spark.Authentication.Jwt
+    Spark.Authorization.Abstractions
+    Spark.Authorization
+    Spark.MultiTenancy.Abstractions
+    Spark.MultiTenancy
+    Spark.Data
+    Spark.Uow
+    Spark.QuickSql
+    Spark.Caching
+    Spark.Localization
+    Spark.EventBus.Abstractions
+    Spark.EventBus.Local
+    Spark.EventBus.QuickSql
+    Spark.BackgroundJobs.QuickJob
+    Spark.BackgroundJobs.QuickSql
+    Spark.AuditLogging
+    Spark.Settings
+    Spark.BlobStoring
+    Spark.BlobStoring.QuickSql
+    Spark.Sms
+    Spark.AspNetCore
+    Spark.AspNetCore.HttpApi.Abstractions
+    Spark.AspNetCore.HttpApi
+    Spark.AspNetCore.Scalar
+    # 按需 provider / host 能力
+    Spark.Caching.QuickRedis
+    Spark.AspNetCore.Serilog
+    Spark.AspNetCore.Crypto
+    Spark.AspNetCore.SignalR
+    Spark.EventBus.RabbitMq
+    Spark.BlobStoring.Minio
+    Spark.BlobStoring.Aliyun
+    Spark.BlobStoring.FileSystem     # 仅开发/测试
+    Spark.Sms.Aliyun
+  samples/
+  tests/
+```
+
+上表的基础模块对应已确定的框架功能；RabbitMQ、Redis、Serilog、载荷加密、SignalR、短信和对象存储 provider 按部署/应用实际启用。若当前应用不发送短信、不使用 Redis 或不需要实时推送，就不引用对应 provider/能力包。MinIO 使用自己的 provider，不额外引入未选择的 AWS/S3 产品模块；阿里云 OSS 使用原生 provider。所有 source generator 放在一个 analyzer 包中，消费者只通过 `Analyzer` 引用，不把 Roslyn 运行时依赖传递到应用。
+
+### 4.1 命名约定
+
+命名按 ABP 常用的“框架前缀 + 模块名 + provider/layer 后缀”收敛，先保证项目名、命名空间和模块类名一一对应：
+
+- 框架项目/包使用 `Spark.<Module>`；可替换实现使用 `Spark.<Capability>.<Provider>`，如 provider-neutral `Spark.Data` 与 `Spark.Uow` 配合 `Spark.QuickSql`，以及 `Spark.Caching` + `Spark.Caching.QuickRedis`、`Spark.Localization`、`Spark.EventBus.RabbitMq`、`Spark.BlobStoring.Minio`。
+- 日志直接使用 `Microsoft.Extensions.Logging`，不额外定义 `Spark.Logging` 包；`Spark.AspNetCore.Serilog` 是可选的 ASP.NET Core/Serilog 集成，不把 Serilog 引入 Core。
+- 模块发现、依赖排序和启动生命周期属于框架基础能力，直接放在 `Spark.Core`（可使用 `Modularity` 命名空间/目录），不单独拆 `Spark.Modularity` 项目或包。
+- `Spark.DynamicProxy` 与 `Spark.AspNetCore.HttpApi` 是不同能力：前者为 DI 服务提供拦截器/代理管线，后者将应用服务契约生成 HTTP endpoint。源生成是默认实现；不为未要求的 Castle runtime proxy 增加依赖。
+- 业务项目以组织/产品/业务模块为根（例：`Acme.Shop.Orders`），按 `.Domain.Shared`、`.Domain`、`.Application.Contracts`、`.Application`、`.QuickSql`、`.HttpApi`、`.HttpApi.Client`、`.DbMigrator` 和应用级 `.HttpApi.Host` 分层。
+- 动态 API 是 HTTP API 层的一项约定/生成能力，不单独命名为 `DynamicApi` 模块。ABP 的自动 API Controller 属于 `Volo.Abp.AspNetCore.Mvc` 集成；本框架采用 Minimal API endpoint 生成，因此模块命名为 `Spark.AspNetCore.HttpApi`，业务端仍使用 `.HttpApi` 项目后缀。
+- 模块入口类型以完整模块名加 `Module` 结尾，如 `OrdersDomainSharedModule`、`OrdersApplicationContractsModule`、`OrdersQuickSqlModule`、`OrdersHttpApiModule`、`OrdersHttpApiHostModule`。
+- 保留独立的 `Spark.Security` 公共安全模块；它定义 `ICurrentUser` 等跨身份、认证和授权使用的安全抽象，不替代这些具体模块。
+- `Spark.Identity` 是框架自有的用户/角色/凭证模块，不是 ASP.NET Core Identity，也不依赖 `Microsoft.AspNetCore.Identity`。
+- 多租户分为无 Web/ORM 依赖的 `MultiTenancy.Abstractions` 与实现模块；HTTP 请求解析放在通用 `Spark.AspNetCore`，QuickSql 的租户过滤和连接路由由 `Spark.QuickSql` 接入，不另拆仅供单一 Host 使用的 provider 包。
+- `Spark.Generators` 是构建期 analyzer，不是运行时模块；各项目只启用自己用到的生成器功能。
+- provider 包仅在启用对应 provider 时引用；不要以 `Infrastructure` 或 `Common` 作为所有实现项目的兜底命名。
+
+这些是逻辑模块边界，不要求 v1 就发布二十多个 NuGet 包。可以先少量程序集承载多个模块，待依赖稳定后再按同一命名约定拆包。
+
+| 模块/项目名 | 负责内容 | 直接框架依赖 |
+|---|---|---|
+| `Spark.Core` | 模块发现/生命周期、DI 注册、时钟、ID、基础异常 | .NET 11 / Microsoft DI |
+| `Spark.Generators` | 按 consumer 启用模块清单、代理、映射、校验和 endpoint 生成；仅编译期运行 | Roslyn analyzer APIs |
+| `Spark.DynamicProxy` | 拦截器契约和 DI 服务代理；UoW、验证、审计等拦截器显式注册 | Core |
+| `Spark.Ddd.Domain.Shared` | 稳定常量、枚举、权限/设置定义、共享值类型 | Core |
+| `Spark.Ddd.Domain` | 聚合、领域规则、仓储契约、本地领域事件 | Domain.Shared、EventBus.Abstractions |
+| `Spark.Ddd.Application.Contracts` | 应用服务契约、DTO、权限与 HTTP endpoint metadata | Domain.Shared、Authorization.Abstractions、HttpApi.Abstractions |
+| `Spark.Ddd.Application` | 用例编排、应用服务、验证/映射/授权调用 | Domain、Application.Contracts、Validation、ObjectMapping、Uow |
+| `Spark.ObjectMapping` / `Spark.Validation` | 显式强类型映射；输入/用例验证及结构化错误 | Core；Generators 可选生成实现 |
+| `Spark.Data` | 数据过滤、软删除和种子数据契约；模块数据初始化契约 | Core、Domain.Shared |
+| `Spark.Uow` | HTTP/job/consumer 共用的工作单元生命周期契约 | Core |
+| `Spark.QuickSql` | 根级 QuickSql DI 注册、仓储适配、过滤/种子接线、租户路由、session/事务实现；每个 ORM 路由组只注册一次 | Data、Uow、QuickSql、QuickId；`QuickSql.Generators` 作为 Analyzer |
+| `Spark.Security` | 当前用户与主体/声明约定；不存用户资料 | Core |
+| `Spark.Identity` | 自有用户、角色、凭证、成员关系与 refresh token 数据 | Security、MultiTenancy.Abstractions、QuickSql |
+| `Spark.Authentication.Jwt` | JWT Bearer 验证、token/refresh 生命周期 | Security、Identity、ASP.NET Core JWT Bearer |
+| `Spark.Authorization.Abstractions` | 权限、policy/requirements、资源授权契约与 `AuthorizeAttribute` | Core、Security、MultiTenancy.Abstractions、Microsoft Authorization |
+| `Spark.Authorization` | permission policy provider/handlers、角色/用户/租户检查 | Authorization.Abstractions、Identity、MultiTenancy、Caching |
+| `Spark.MultiTenancy.Abstractions` / `Spark.MultiTenancy` | 当前租户契约；租户解析、租户配置与成员校验 | Core；实现依赖 Security |
+| `Spark.Caching` / `Spark.Caching.QuickRedis` | 本地缓存契约/默认实现；按需启用跨实例 QuickRedis provider | Core；Redis provider 依赖 QuickRedis |
+| `Spark.Localization` | 资源、文化查找与回退 | Core |
+| `Spark.AspNetCore` | 请求文化/租户接线、异常与统一响应、限流、健康探针、请求限制 | Core、Security、MultiTenancy、Localization、ASP.NET Core |
+| `Spark.AspNetCore.HttpApi.Abstractions` / `Spark.AspNetCore.HttpApi` | route metadata；应用服务到 Minimal API endpoint、参数绑定和 OpenAPI metadata | Core；实现依赖 Abstractions、Validation、Uow、ASP.NET Core |
+| `Spark.AspNetCore.Scalar` | OpenAPI 聚合和 Scalar UI | HttpApi、ASP.NET Core OpenAPI、Scalar |
+| `Spark.EventBus.Abstractions` / `.Local` | 领域/集成事件契约、本地有界分发 | Core；Local 使用 `System.Threading.Channels` |
+| `Spark.EventBus.QuickSql` | Outbox/Inbox 持久化、QuickSql 同库事务和 dispatcher 状态 | EventBus.Abstractions、QuickSql、Uow |
+| `Spark.EventBus.RabbitMq` | RabbitMQ transport、publisher confirm、retry/DLQ | EventBus.Abstractions、RabbitMQ client |
+| `Spark.BackgroundJobs.QuickJob` | QuickJob 生命周期托管、DI scope 与 UoW executor | Core、Uow、QuickJob |
+| `Spark.BackgroundJobs.QuickSql` | 生产环境持久 JobStore / claim lease | BackgroundJobs.QuickJob、QuickSql |
+| `Spark.AuditLogging` / `Spark.Settings` | 操作/实体审计；系统/租户/用户运行期设置 | Core、Security、MultiTenancy、QuickSql；设置缓存依赖 Caching |
+| `Spark.BlobStoring` / `.QuickSql` | 私有对象存取/授权契约；对象元数据与租户归属持久化 | Core、Security、MultiTenancy.Abstractions；QuickSql adapter 依赖 QuickSql |
+| `Spark.BlobStoring.Minio` / `.Aliyun` | MinIO 与阿里云 OSS provider（分别按需引用） | BlobStoring、对应 SDK |
+| `Spark.Sms` / `Spark.Sms.Aliyun` | provider-neutral 短信契约；阿里云发送/回执适配 | Core；Aliyun provider 依赖短信 SDK |
+| `Spark.AspNetCore.Serilog` | 可选 Serilog request logging 接入，sink 由 Host 配置 | AspNetCore、Serilog.AspNetCore |
+| `Spark.AspNetCore.Crypto` / `.SignalR` | 可选 endpoint 载荷加解密；可选实时 Hub | AspNetCore、Security；SignalR 另依赖 MultiTenancy |
+| `Spark.BlobStoring.FileSystem` | 本地开发/测试对象存储 | BlobStoring |
+
+业务模块只引用自己使用的契约和框架抽象；应用 Host 是 provider 组合根。身份、授权、租户、持久化、Outbox、后台作业之间的主要依赖方向如下：
+
+```text
+Application.Contracts -> Domain.Shared + Authorization.Abstractions + HttpApi.Abstractions
+Application           -> Application.Contracts + Domain + Validation + ObjectMapping + Uow
+QuickSql adapter      -> Domain contracts + Data + Uow
+Identity              -> Security + MultiTenancy.Abstractions + QuickSql
+Authorization         -> Authorization.Abstractions + Identity + MultiTenancy + Caching
+HttpApi Host          -> HttpApi + Authentication.Jwt + Authorization + MultiTenancy + QuickSql
+EventBus.QuickSql     -> EventBus.Abstractions + QuickSql + Uow
+EventBus.RabbitMq     -> EventBus.Abstractions
+BackgroundJobs.QuickSql -> BackgroundJobs.QuickJob + QuickSql
+```
+
+不要建立没有实际用例的通用层：本方案不单独提供租户 Features、通用分布式锁、Castle runtime proxy 或 AWS/S3 provider。多实例后台任务通过 QuickJob 的持久 Store/claim lease 与幂等约束处理；若将来出现无法由这些能力满足的跨模块锁需求，再单独评估锁抽象。
+
+动态代理默认由编译期生成接口代理；拦截器由 DI 显式注册和排序。生成器对不支持的签名给出编译诊断，不静默回退到运行时反射代理；代理只覆盖框架 DI 注册的服务，不代理手动 `new` 的对象或领域实体。动态代理不负责生成 HTTP endpoint。依赖注入只采用构造函数注入，v1 不增加属性注入。
+
+## 5. 参考 ABP 的业务模块设计
+
+模块组织参考 [ABP 模块化设计](https://abp.io/docs/latest/framework/architecture/modularity/basics) 的核心思路：以独立模块封装能力、显式声明依赖、分离业务层与基础设施、通过模块生命周期组合成应用。HTTP API 命名参考 ABP 的 [Auto API Controllers](https://abp.io/docs/latest/framework/api-development/auto-controllers)：它是 `AspNetCore.Mvc`/`HttpApi` 集成中的 API 暴露能力，不是名为 `DynamicApi` 的独立 ABP 模块。Spark 采用 Minimal API endpoint 生成，故以 `Spark.AspNetCore.HttpApi` 命名，不照搬 `Mvc` 包名。这里只借鉴架构原则，不复制 ABP API、容器实现或完整框架范围；模块运行于同一个进程，不按模块拆成微服务。
+
+### 5.1 模块声明与组合
+
+每个框架/业务模块有一个模块入口类，声明模块元数据、依赖和生命周期配置。示例为设计草案：
+
+```csharp
+[DependsOn(
+    typeof(OrdersHttpApiModule),
+    typeof(OrdersQuickSqlModule),
+    typeof(SparkAuthenticationJwtModule))]
+public sealed class OrdersHttpApiHostModule : QuickModule
+{
+    public override void ConfigureServices(QuickServiceConfigurationContext context)
+    {
+        // 注册本模块的服务与选项；示例 API，尚未实现。
+    }
+
+    public override ValueTask OnApplicationInitializationAsync(
+        QuickApplicationInitializationContext context,
+        CancellationToken cancellationToken)
+    {
+        // 仅用于需要显式启动/停止的组件；一般业务服务放在 DI scope 中。
+        return ValueTask.CompletedTask;
+    }
+}
+```
+
+`DependsOn` 是显式、可静态分析的模块依赖，而不是通过程序集名字猜依赖。Host 只需指定根模块；模块系统递归收集依赖并验证无环，然后按拓扑序配置和启动。可选 provider（RabbitMQ、S3/OSS、短信）由 Host 显式选择，不能因为模块依赖关系而静默连接外部服务。
+
+框架基础设施模块（Security、Identity、Authentication、Authorization、MultiTenancy、Data、Uow、Caching、Localization、EventBus、BackgroundJobs、AuditLogging、Settings、BlobStoring、Sms，以及按需的 AspNetCore.Crypto/SignalR）也遵循相同的模块契约。`Spark.Security` 只承载当前用户与主体/声明约定；用户数据归 Identity，令牌协议归 Authentication，权限判定归 Authorization。`Spark.Data` 的边界参考 ABP 的 [Data Filtering](https://abp.io/docs/latest/framework/infrastructure/data-filtering) 和 [Data Seeding](https://abp.io/docs/latest/framework/infrastructure/data-seeding)：它定义 provider-neutral 数据过滤/种子数据契约，`Spark.QuickSql` 负责接入 QuickSql ORM。UoW 单独定义跨入口（HTTP、job、consumer）的作用域和提交/回滚语义，QuickSql 的事务/session 实现由 `Spark.QuickSql` 提供，参考 ABP 的 [Unit of Work](https://abp.io/docs/latest/framework/architecture/domain-driven-design/unit-of-work)。缓存抽象参考 ABP 的 [Caching](https://abp.io/docs/latest/framework/fundamentals/caching)：`Spark.Caching` 不绑定 Redis，`Spark.Caching.QuickRedis` 仅在需要跨实例缓存时接入。`Spark.Localization` 负责资源与回退，ASP.NET Core 请求文化集成作为 `Spark.AspNetCore` 的一部分。其他 provider 与核心抽象分离，例如 RabbitMQ、MinIO、阿里云 OSS 和短信 provider 不进入领域模块。
+
+### 5.2 业务模块分层
+
+以 `Orders` 为例，建议按 ABP 常见分层语义组织项目。小型模块可合并程序集，但命名和依赖方向保持清晰：
+
+```text
+Acme.Shop.Orders.Domain.Shared             稳定常量、枚举、权限/设置定义、跨层共享类型
+Acme.Shop.Orders.Domain                    聚合、实体、值对象、领域规则、本地领域事件、仓储契约
+Acme.Shop.Orders.Application.Contracts     应用服务接口、请求/响应 DTO、权限声明、集成事件契约
+Acme.Shop.Orders.Application               用例编排、应用服务实现、验证与映射调用
+Acme.Shop.Orders.QuickSql                  QuickSql 实体契约、仓储实现、模块数据访问装配
+Acme.Shop.Orders.HttpApi                   模块专属 endpoint/HTTP metadata（动态 API 可减少手写内容）
+Acme.Shop.Orders.HttpApi.Client            可选；仅需要模块远程 typed client 时添加
+Acme.Shop.DbMigrator                       推荐；应用级 schema/数据迁移与种子入口（本地小应用可合并）
+Acme.Shop.Orders.HttpApi.Host              应用级组合根；组合该应用实际启用的业务模块/provider
+```
+
+`Domain.Shared` 不放可变业务状态或数据库实体；`Application.Contracts` 面向应用/API 边界，不能引用 `Domain` 实体。模块迁移由统一部署入口负责排序与执行，不在 Web Host 每次启动时无条件对生产库执行破坏性 schema 修改。
+
+### 5.3 依赖方向与模块协作
+
+依赖方向（箭头左侧项目引用右侧项目）：
+
+```text
+Acme.Shop.Orders.Domain                 -> Acme.Shop.Orders.Domain.Shared
+Acme.Shop.Orders.Application.Contracts -> Acme.Shop.Orders.Domain.Shared
+Acme.Shop.Orders.Application           -> Acme.Shop.Orders.Application.Contracts + Acme.Shop.Orders.Domain
+Acme.Shop.Orders.QuickSql              -> Acme.Shop.Orders.Domain (and repository contracts)
+Acme.Shop.Orders.HttpApi               -> Acme.Shop.Orders.Application.Contracts
+Acme.Shop.Orders.HttpApi.Host          -> Acme.Shop.Orders.HttpApi + Acme.Shop.Orders.QuickSql + selected providers
+```
+
+依赖约束：
+
+- `Domain` 只依赖本模块 `Domain.Shared` 和共享内核；仓储接口定义在领域/应用抽象边界，由 `Orders.QuickSql` 实现。
+- `Application.Contracts` 不引用 `Domain`、QuickSql 或 ASP.NET Core Host/runtime；如需 endpoint metadata，可引用 `Spark.AspNetCore.HttpApi.Abstractions`，使用无 MVC runtime 依赖的 route attributes。policy declaration 通过 `Spark.Authorization.Abstractions` 使用 `Microsoft.AspNetCore.Authorization` 包中的 `AuthorizeAttribute`；`Spark.Authorization` 提供 policy provider/handlers，HTTP Host 使用标准 Authorization middleware。
+- `Application` 使用本模块契约与领域模型执行用例；跨模块同步调用只依赖对方公开的 Application Contracts。
+- `Orders.QuickSql` 实现持久化契约；不得把仓储实现或 ORM 实体暴露给其他模块。
+- `HttpApi` 暴露模块 API，可调用 Application；`HttpApi.Client` 是跨进程消费者需要时才提供的适配器，单体内部调用不绕 HTTP。
+- 根 Host 负责模块发现、provider 选择与组合。具体应用只依赖实际启用的业务模块和 provider。
+- 跨模块领域规则通过明确的应用契约协作；跨模块/跨进程最终一致的事实通过集成事件和 Outbox，不直接改写对方表。
+
+### 5.4 仓储、QuickSql 上下文、数据库迁移与种子数据
+
+#### 自定义仓储注册
+
+- 仓储接口放在领域层（或该模块公开的领域契约中），只表达聚合根加载/保存和有业务意义的查询；实现放在模块的 `.QuickSql` 项目。不要让 Application 直接引用 `QuickSqlOrm` 或其他模块的仓储实现。
+- 框架不强制所有实体都创建一个仓储，也不默认加一套复杂的通用仓储继承树。常见 CRUD 可由已选的通用仓储实现承担；有复杂查询、聚合加载、并发更新等需求时再定义自定义接口。
+- 实现通过模块显式注册，默认 Scoped；一个模块不重复注册 ORM：
+
+```csharp
+[DependsOn(
+    typeof(OrdersDomainModule),
+    typeof(SparkQuickSqlModule),
+    typeof(SparkDataModule))]
+public sealed class OrdersQuickSqlModule : QuickModule
+{
+    public override void ConfigureServices(QuickServiceConfigurationContext context)
+    {
+        context.Services.AddScoped<IOrderRepository, OrderRepository>();
+        context.Services.AddScoped<OrdersDbContext>();
+        context.Services.AddSingleton<IQuickSqlSchemaContributor, OrdersSchemaContributor>();
+        context.Services.AddScoped<IDataSeedContributor, OrdersDataSeedContributor>();
+    }
+}
+```
+
+上面 `IQuickSqlSchemaContributor` / `IDataSeedContributor` 是框架拟定的模块契约名；常规仓储注册使用 Microsoft DI 的 `AddScoped`。如采用源生成自动注册，也必须生成等价的显式服务描述符并在启动期验证重复/缺失实现，不以运行时全程序集扫描作为默认路径。
+`IQuickSqlSchemaContributor` 属于 QuickSql 集成边界；`IDataSeedContributor` 属于 provider-neutral Data 契约。业务 `.QuickSql` 模块只引用自己需要的这两项能力。
+
+仓储边界示例：
+
+```csharp
+// Orders.Domain
+public interface IOrderRepository
+{
+    ValueTask<Order?> FindByNumberAsync(string number, CancellationToken cancellationToken);
+}
+```
+
+`Orders.QuickSql` 中的 `OrderRepository` 实现该接口，通过构造函数接收 `OrdersDbContext` 并使用 QuickSql 查询链；具体查询实现不泄漏到 Application。真实仓储必须传递取消令牌，并按聚合边界实现加载/保存。
+
+#### 数据库上下文和 QuickSqlOrm 注册
+
+QuickSql 的 DI 组装根是 `QuickSqlOrm`，其生命周期为 Scoped；QuickSql 的 `DbContext` 是带独立 ChangeTracker 的会话/工作单元，不是 EF Core `DbContext`（详见 [QuickSql DI 注册](../../sql/docs/quicksql/01-installation-and-connection.md) 与 [DbContext/跟踪说明](../../sql/docs/quicksql/09-dbcontext-and-tracking.md)）。模块可以定义一个薄的 typed context 暴露本模块的 `DbSet<T>`：
+
+```csharp
+public sealed class OrdersDbContext(QuickSqlOrm orm) : QuickSql.DbContext(orm)
+{
+    public DbSet<Order> Orders => Set<Order>();
+    public DbSet<OrderLine> OrderLines => Set<OrderLine>();
+}
+```
+
+`Spark.QuickSql` 在 Host 组合阶段调用 QuickSql `AddQuickSqlOrm(...)` 一次，为请求/作业 scope 提供同一个 scoped `QuickSqlOrm`；每个模块仅注册自己的 typed context 和仓储。QuickSql `AddQuickSqlOrm` 的 `AfterBuild` 用于按 scope 装配当前租户过滤器、软删除和 AOP，不用它重复注册 ORM。typed context 也必须 Scoped，不能 Singleton，也不能跨并发任务共享。
+
+同一数据库目标的多个模块可共享 scoped `QuickSqlOrm`，UoW 对实际参与的 typed contexts 按序 `SaveChanges`，并在实现中验证是否通过 QuickSql session-pinned transaction 实现一个数据库内的原子提交。各 context 有各自的 ChangeTracker，因此不能假设两个模块 context 自动共享实体身份映射。若一个业务用例需要跨模块原子写入，应由 UoW 显式 enlist 所有上下文；没有验证该行为前，不承诺原子性。
+
+一个 ORM/数据库目标对应一个 provider。QuickSql 的 `Clusters` / `[DataSource]` 适合同 provider 的静态多集群；按租户工厂选连接串时，不能与 `Replicas` / `Clusters` 混用。QuickSql 当前的 `AddQuickSqlOrm` 不是命名/Keyed 注册 API；重复调用不会自动得到可按模块名称解析的 ORM。v1 默认限制为一个 provider，需多数据库时只在同 provider 路由能力覆盖范围内使用 clusters。确有不同 provider/路由策略需求时，先在框架增加显式 named ORM factory/context 与各自 UoW，再作为不同事务边界管理；未实现前不宣称支持混合 provider。
+
+#### 多模块结构迁移
+
+QuickSql 当前提供 CodeFirst `SyncStructureAsync`（详见 [结构同步说明](../../sql/docs/quicksql/13-schema-sync.md)），但它是“把实体契约与现有结构对齐”，不是版本化 migration 系统：没有迁移 diff CLI、版本表或自动回滚；不会删列；DDL 失败时部分语句可能已生效。因此模块不得在 Web Host 启动时各自同步 schema。
+
+每个 `.QuickSql` 模块提供实体清单/SchemaContributor；应用级 `Acme.Shop.DbMigrator` 组合实际启用的全部模块，按模块依赖排序，按数据库目标分组后一次性登记所有实体并执行 schema sync。QuickSql 的实体注册表是惰性的，同步前要将该目标涉及的实体登记进 ORM schema registry。所有模块共用一个数据库时只生成/执行一份汇总 schema；模块使用不同目标时，每个目标单独生成报告/脚本，不能把 SQL 发到错误数据库。
+
+模块 contributor 在 ORM 的实体注册表上显式登记实体，例如调用 `orm.Schemas.Contract<Order>()`；所有 contributor 完成后再调用 `orm.SyncStructureAsync()`，避免只同步到首次业务查询碰巧触及的实体。此步骤保证 schema sync 知道模块的实体类型，但不等于自动聚合多个程序集的 QuickSql source-generated lookup。
+
+`IQuickSqlSchemaContributor` 可采用简单的同步注册契约，例如 `void RegisterEntities(QuickSqlOrm orm)`；实现只登记本模块实体，不持有连接、不执行 DDL，也不负责决定目标数据库。数据库目标由 DbMigrator 的受控配置确定。
+
+QuickSql 普通 `AddQuickSqlOrm` 使用运行时实体注册表；`AddQuickSqlOrmAotSafe` 则要求一个覆盖所有模块实体的 `GeneratedEntityLookup`，不接受每模块各自孤立的 lookup。若框架启用 G1/AOT 注册路径，须由应用组合生成器产出唯一的聚合 lookup，再传给 AOT-safe 注册入口；QuickSql 当前没有内建的多模块 lookup aggregator。未实现聚合器前，使用普通 JIT 注册路径，不得把“每个模块各自生成了 metadata”误当成 AOT 已接通。
+
+- QuickSql `SchemaSyncPolicy.Script` 只生成建表 DDL，不连接现有数据库做逐列 diff；适合空库 bootstrap，不能当作现有生产库的自动迁移脚本。
+- 本地开发/测试由独立 migrator 显式调用 `SyncStructureAsync()`，可使用 `SchemaSyncPolicy.Execute`；不要让生产 Web Host 启动时自动执行 DDL，也不要靠 `ForceSchemaSync` 绕过闸门。
+- 对已有生产结构，使用与目标库结构一致的隔离副本，在单独的 Development migrator 配置下执行结构比对，审查 `SchemaSyncResult.DdlStatements`、`Refused`、`NotJudged` 后，再由 DBA/发布流水线应用批准的 DDL。不得直接把生产连接串交给自动执行流程。
+- 需要数据变换、删列/改主键或其他破坏性变更时，由所属模块提供有序、版本化的 SQL migration 文件/步骤，在独立 DbMigrator 中按数据库目标执行并记录模块、版本、校验和。不要把此能力伪装成 QuickSql 已有功能；迁移的记录和执行结果要能安全重跑/恢复。
+- 多租户 DatabasePerTenant 模式下，迁移由租户开通/升级任务逐库执行，保存每个租户/数据库的目标版本和失败状态；禁止普通请求连接时隐式建表。迁移跨库逐个执行，部分成功后可续跑，不宣称多库原子事务。
+
+#### 模块种子数据初始化
+
+参考 ABP Data Seeding 的模块贡献方式，但只保留项目需要的契约：模块通过 `IDataSeedContributor` 提供初始角色/权限、必要默认设置或业务必需的参考数据；`Spark.Data` 定义契约，QuickSql 适配器负责在已完成 schema 初始化后调用贡献者。
+
+`DbMigrator` 在数据库结构可用后创建 scope，设置明确的系统执行主体和 tenant context，再按模块依赖顺序运行 contributors。种子写入必须幂等（以稳定业务键判断，不靠每次启动盲目 INSERT），默认值不得覆盖管理员已修改的数据；不同租户的种子显式使用目标 tenant scope。大规模初始化采用可观测的批处理与断点，而非一个无界事务。
+
+种子分为“可安全重复执行的基线数据”和“只执行一次的版本化数据修复”。后者记录模块/种子版本和执行结果；失败应使迁移任务失败并可重试，不在 Web Host 每次启动时静默吞掉。密钥、初始管理员密码和环境专属凭证通过安全部署流程注入，不硬编码在种子代码中。
+
+### 5.5 对象映射
+
+对象映射负责 DTO、命令模型、领域对象及响应模型之间的显式转换，不代替领域行为，也不应让外部输入任意覆盖实体字段。
+
+- 映射关系显式声明并优先由源生成器生成强类型实现；生成器对缺失映射、不可访问成员和不兼容类型给出编译诊断。
+- 复杂映射可用手写 mapper；不提供运行时反射扫描/`Reflection.Emit` 的隐式回退，避免不可预期的启动成本与 AOT 问题。
+- Create/Update 请求只映射允许客户端写入的字段；聚合标识、租户、创建者、权限状态等由服务端上下文或领域方法维护，禁止“整 DTO 覆盖实体”。
+- 读侧大结果集优先通过 QuickSql 支持的投影直接取 DTO 所需列，避免先完整物化实体再逐行映射。QuickSql 查询不是 `IQueryable<T>`，不以 AutoMapper `ProjectTo` 作为框架查询方案；需要自定义投影时用 QuickSql 支持的投影或手写查询适配。
+- 映射执行不承担验证、授权、数据库持久化或隐式副作用；映射规则应可单测并保持确定性。
+
+### 5.6 数据验证
+
+验证分层，避免将传输格式检查和领域规则混为一谈：
+
+1. **输入/契约验证**：请求 DTO 的必填、长度、范围、格式等，在应用服务执行前验证并返回结构化字段错误。
+2. **应用用例验证**：依赖当前用户/租户或数据库状态的检查（如目标资源是否存在、操作者是否可变更）在应用服务/授权策略执行。
+3. **领域不变量**：聚合在创建/变更时自行维护业务状态合法性；不能只依赖 HTTP 验证器，因为同一用例也可能由 job 或消息调用。
+4. **持久化契约校验**：QuickSql 的实体契约/生成验证用于实体元数据和数据写入形状等约束，不等于应用请求 DTO 的完整业务验证，也不能取代领域不变量。
+
+框架提供统一验证抽象和执行管线。简单静态规则可由编译期生成校验器；跨字段或依赖服务的规则通过有类型的自定义 validator 实现。第三方验证库可做可选适配器，不应成为 Core/Domain 的强制依赖。验证错误映射到统一 400 envelope，未知异常仍由异常处理中间件处理；验证失败不得静默忽略或转换成成功响应。
+
+## 6. 动态 API 与 HTTP 管线
+
+### 6.1 动态 API：运行时表现动态，编译时生成
+
+框架的“动态 API”定义为：符合约定的应用服务方法不需要手写 Controller，由编译器生成 Minimal API endpoint 映射代码。不是使用运行时 `Reflection.Emit` 动态造 Controller。
+
+源生成器扫描明确标记的应用服务契约，按注解/约定生成：
+
+- `MapGroup` 和 endpoint 注册代码、HTTP 方法/路由、名称与 OpenAPI operation metadata。
+- 请求 DTO、路由/查询/Body 参数的绑定代码；支持 `CancellationToken` 与 `Task<T>` / `ValueTask<T>` 返回约定。
+- 授权权限 metadata、版本/标签等文档 metadata，以及诊断信息。
+- 编译期检查重复路由、无法绑定的参数、非法 service method、冲突权限声明等。
+
+端点路由优先通过显式属性声明；约定可以做快捷方式，但遇到歧义须在编译期报诊断。生成器不生成实体/DTO 反序列化器的替代品，不假定所有方法都支持 AOT。
+
+API 版本解析和 endpoint metadata 归 `Spark.AspNetCore.HttpApi`；首个公开 API 发布前必须选择 URL segment、header 等版本来源并定义兼容/弃用策略。暂不为单一版本策略单独拆 API versioning 包。
+
+### 6.2 请求管线建议顺序
+
+```text
+Forwarded headers / request limits
+→ correlation + tracing
+→ exception handling
+→ routing
+→ tenant resolution and validation
+→ authentication (JWT)
+→ authorization (permission policy)
+→ request DTO validation
+→ endpoint + scoped UoW
+→ response mapping
+```
+
+实际 ASP.NET Core middleware 次序需在实现时根据认证、租户解析方式验证。租户解析不能信任任意请求头直接切换数据；允许客户端选择租户时，必须在认证后验证用户成员关系。
+
+### 6.3 统一响应与异常
+
+成功响应使用明确、稳定的 envelope，例如：
+
+```json
+{
+  "success": true,
+  "code": "Ok",
+  "message": "",
+  "data": {},
+  "traceId": "..."
+}
+```
+
+失败响应沿用同一外层结构，包含稳定的业务/框架错误码与 `traceId`；验证错误可带字段错误列表。全局异常处理将已知异常映射为 HTTP 状态码与公开消息，未知异常返回通用 500 错误并记录完整异常。绝不返回堆栈、连接串、令牌、SQL 参数或其他敏感值。
+
+HTTP status 仍需真实表达成功、未认证、无权、资源不存在、冲突、限流、服务不可用等语义；envelope 不可被用来把所有失败伪装成 200。OpenAPI 对 envelope 和错误结果提供一致 schema。
+
+`Spark.AspNetCore` 提供 `SparkApiEnvelope<T>`、`SparkResult<T>.ToApiResult(...)` 和 `SparkExceptionHandler`。业务结果默认失败映射为 400，可显式指定 4xx/5xx；未处理异常记录完整服务端日志，但响应只返回通用 500 错误和 trace ID。Host 需注册 `SparkAspNetCoreModule` 并尽早调用 `UseSparkExceptionHandler()`；将来生成的 endpoint 会统一采用 envelope。
+
+### 6.4 OpenAPI 与 Scalar
+
+各模块贡献标准 OpenAPI metadata；Host 聚合后通过 Scalar 提供交互文档 UI。开发环境可启用 Scalar；生产是否开放文档由显式配置控制。认证方案、权限要求、请求/响应 envelope、分页和错误响应都进入 OpenAPI 描述。不得添加 Swashbuckle/Swagger UI 作为旁路。
+
+### 6.5 参数与响应加解密
+
+`Spark.AspNetCore.Crypto` 是本框架拟新增的自有模块，用于为需要应用层载荷保护的 HTTP API 提供 opt-in 加解密能力；不将其描述为 ABP 官方包或 ABP 模块的直接移植。它不是 TLS 的替代品，也不默认加密所有路由。
+
+- 先定义威胁模型：只有当 TLS 终止点/中间代理不在完整信任边界内，或业务协议明确要求端到端载荷保护时，才启用应用层加密；生产环境仍强制 HTTPS。
+- v1 范围限定为 JSON request body 与统一 response envelope。Route、query string、普通 header、HTTP status 和协议元数据仍可见；敏感值不得放入 URL。文件流/多段上传与 SignalR payload 不自动进入此机制。
+- 仅通过 endpoint metadata 或显式配置启用；解密发生在 DTO model binding/validation 之前，加密发生在响应序列化之后。启用端点的成功响应及业务错误响应按同一协议封装，认证/协议握手错误采用明确定义的未加密错误格式。
+- 使用标准 AEAD（如 AES-GCM）和经过审查的密钥封装/协商实现；禁止自创算法、固定 nonce、前端硬编码长期共享密钥。协议 envelope 版本化并含 `keyId`、nonce、密文和认证 tag；密钥来自受保护 key management，支持轮换与短期交叠。
+- AEAD 防篡改不等于防重放。请求需有时间窗和唯一 request ID，并在共享存储中执行有 TTL 的重放检查；无法提供可靠重放检查时，不宣称防重放。
+- 解密失败、认证 tag 错误、过期 key 和重放请求应明确拒绝；密文、明文敏感字段、密钥及 token 不写日志。限制 payload 大小、算法版本和解密尝试频率。
+- 先以受控客户端/endpoint 建立互操作测试和协议版本；密钥交换方案、具体 KMS 与客户端 SDK 在实现阶段经安全评审后定稿。
+
+### 6.6 Localization
+
+`Spark.Localization` 定义命名资源、文化信息、资源查找和 fallback 规则，资源首选随模块程序集内嵌的 JSON 文件；业务模块各自维护资源，公共错误码/验证消息通过共享资源提供。`Spark.AspNetCore` 接入 ASP.NET Core request-localization 管线：
+
+- 仅允许配置中声明的 culture；根据明确配置的来源（如 `Accept-Language`，可选 cookie）选择文化，无法匹配时按 tenant 默认文化、应用默认文化依次回退。
+- 验证错误和全局异常响应保留稳定的 machine-readable error code，并按当前请求文化生成展示消息；不要让客户端依赖本地化文案判断业务状态。
+- 领域实体和数据库中保存稳定代码/原始值，不持久化当前语言的展示文本。后台作业、队列消费者不继承请求的 ambient culture；需发送本地化通知时显式传入目标文化。
+
+### 6.7 请求限流与幂等
+
+`Spark.AspNetCore` 基于 ASP.NET Core 限流能力提供可声明的 endpoint policy，不自行实现计数算法：
+
+- 匿名请求可按来源地址和 endpoint 做粗粒度保护；认证后按用户/租户/endpoint 应用配额。租户维度只能使用已解析并验证的 `ICurrentTenant`，不能信任客户端任意提交的 tenant key。
+- 登录、refresh token、短信验证码和高成本查询使用独立策略；限流响应返回 429 和适当的 `Retry-After`，不泄露用户是否存在等敏感信息。
+- 单实例内存限流不等于集群全局配额；多实例如需全局限制，必须选定共享协调实现并定义其故障策略。高基数用户/租户 key 需设置容量和过期上限。
+- 非幂等写命令可按 endpoint 选择支持 `Idempotency-Key`；键按已认证主体/租户/操作范围隔离，并绑定请求内容摘要。同一键不同内容返回冲突；结果记录与业务写入需在同一数据库事务内提交，避免“已写业务但没记幂等键”。不是所有 API 都强制启用。
+
+## 7. 自定义 JWT 认证与权限授权
+
+### 7.1 Auth 模块职责
+
+- 使用 QuickSql 管理用户、凭证摘要、启停状态、角色关联、refresh token 记录和撤销记录。
+- 通过 ASP.NET Core JWT Bearer 组件验证 token；框架负责用户认证数据和签发流程，不自制加密算法。
+- Access token 使用短有效期；refresh token 采用高熵随机值，服务端仅保存摘要，单次轮换并检测重放；登出/封禁时可撤销 refresh token。
+- 签名密钥从受保护配置/密钥管理系统加载，支持 `kid` 和密钥轮换；启动时校验 issuer、audience、签名算法、密钥长度与时钟偏差配置。
+- Token 仅放最小稳定声明（subject、tenant、必要的 security stamp/version）；权限变更与租户成员变更应有失效/版本策略，避免发出无限膨胀的权限 claim。
+- 密码哈希使用成熟的标准库实现和可升级参数；不自行设计散列方案。
+
+当前用户上下文的归属与数据来源分开定义：
+
+- `ICurrentUser` 契约放在 `Spark.Security`，提供请求/执行上下文中的稳定身份信息，例如 `Id`、`IsAuthenticated`、用户名标识、角色/声明读取能力；它是当前执行主体的快照，不负责查询用户数据库。
+- ASP.NET Core 集成从已认证的 `ClaimsPrincipal` 提供 request-scoped 实现；JWT Bearer 验证成功后 principal 才可信。未认证请求返回匿名/未认证上下文，不能根据请求体或任意 header 伪造用户 ID。
+- 用户档案（显示名、邮箱、状态等）和用户/角色的权威记录归 `Spark.Identity`；确需最新档案时通过 Identity/Application 查询，不把所有档案字段塞入 JWT 或每次解析 `ICurrentUser` 时隐式查库。
+- `ICurrentTenant` 独立归 `Spark.MultiTenancy`；tenant claim 可作为租户选择/一致性校验输入，但最终租户仍由已验证的租户解析流程确定。
+- 后台 job/消息没有 `HttpContext`，执行 scope 必须显式设置系统主体或经授权的发起用户上下文及 tenant context；任务结束时随 scope 一并销毁，不能沿用上一个请求的 ambient user。
+
+外部 OIDC/社交登录可作为后续认证 provider 扩展，不要求本次 v1 依赖 Identity 或实现完整 OAuth Authorization Server。
+
+### 7.2 Permission 模块
+
+模块注册稳定权限定义（名称、描述、父级、默认值）；用户、角色、租户的授权判定通过统一授权服务。`Spark.Authorization.Abstractions` 定义策略/requirements 和资源授权契约；`Spark.Authorization` 实现 permission policy provider/handlers，并注册到标准 ASP.NET Core Authorization。动态 endpoint 把 policy name 作为 metadata，由 policy provider/handler 查询缓存/存储并执行身份、权限与租户成员关系检查；不额外拆 `Spark.AspNetCore.Authorization`。
+
+endpoint policy 适合在进入应用服务前验证通用权限；需要判断用户是否能访问某个具体订单/文件等资源时，应用服务必须先加载资源，再调用资源授权服务执行 resource-based authorization。不能仅凭 endpoint 上的 policy metadata 推断资源所有权已验证。
+
+缓存必须有权限变更失效机制；多租户权限查询以当前租户为边界。认证主体无效与已登录但无权限分别返回 401/403。管理员绕过不能由普通业务 claim 或请求参数触发，必须是显式授权代码路径并留下审计事件。
+
+## 8. 多租户与混合隔离
+
+### 8.1 租户解析和上下文
+
+建议租户选择优先级：
+
+1. 由受信任域名/子域映射租户（公共 API 首选）。
+2. 必须允许显式选择时，读取请求头/路由中的候选 Tenant Key；完成认证后校验该主体可访问该租户。
+3. JWT 中的 tenant claim 表示令牌的目标租户，必须与请求最终租户一致或按明确的多租户策略重新授权。
+
+租户上下文是 request/job scope 中的不可变值，记录解析来源与验证结果。请求体里的 `TenantId` 不是可信数据；普通应用服务不接受它覆盖当前租户。Host 管理操作和跨租户任务通过单独、显式、可审计的系统执行上下文完成。
+
+### 8.2 数据库策略
+
+租户注册信息包含存储模式：
+
+- **SharedDatabase**：多个租户共享数据库/表，租户实体含 `TenantId`；查询和写操作必须受当前租户约束。
+- **DatabasePerTenant**：租户映射到独立数据库连接；连接串工厂基于已验证租户上下文解析，连接串来自安全配置/密钥系统，不能由请求传入。
+- 路由策略对同一租户保持稳定，数据库迁移按 tenant storage mode 执行；禁止在普通请求中任意切换到另一个 tenant database。
+
+QuickSql 的 `AddQuickSqlOrm` 支持 scoped ORM、按 scope 解析连接串的 factory，以及 ORM 创建后的 `AfterBuild` 装配；这与每请求 tenant context 匹配。共享库模式可在每个 scoped ORM 上注册 `mandatory: true` TenantId 全局过滤器；每租户独立库仍保留租户上下文校验，避免错误路由带来跨租户访问。
+
+**关键限制**：QuickSql 文档明确指出，普通链式查询/更新/删除上的全局过滤器与 `SaveChanges`、批量写路径的语义不完全相同。因此不能仅凭一个全局过滤器就声称所有写路径都具备租户隔离。框架的 UoW/仓储层需：
+
+- 禁止应用直接通过未受控的 `QuickSqlOrm` 写租户数据，或提供经过审查的模块级写接口。
+- 对 `SaveChanges` / bulk / 原生 SQL 等旁路建立明确策略，保证写入实体 TenantId 与当前租户一致，并约束更新目标范围。
+- 对跨租户系统工作提供单独的受控 API，不复用普通租户仓储的忽略过滤器能力。
+- 建立针对所有实体写出口的 tenant isolation 测试；无法保证的 QuickSql 操作应在框架表面拒绝或明确要求开发者显式处理。
+
+### 8.3 跨数据库边界
+
+一个 QuickSql 事务只覆盖同一数据库/集群；不假定多个 tenant database 之间存在 XA/两阶段提交。跨租户或跨数据库业务使用明确的编排/Saga 和可重入步骤。Outbox 存储在产生业务数据的同一数据库，以便本地事务原子提交。
+
+## 9. 工作单元、事务和事件
+
+### 9.1 UoW 生命周期
+
+`Spark.Uow` 持有 provider-neutral 的工作单元契约和生命周期协调；`Spark.QuickSql` 在同一 QuickSql 集成模块中提供 scoped ORM/session、ChangeTracker 与事务适配，以及仓储、过滤和种子数据接线。QuickSql 实现依赖 UoW 契约，但 UoW 抽象本身不依赖 QuickSql。
+
+HTTP 命令、后台 job 和消息消费分别建立独立 UoW scope：
+
+1. 建立 DI scope，解析当前用户/租户/trace context。
+2. 解析本数据库目标的 scoped `QuickSqlOrm` 及实际参与的模块 typed contexts；每个 context 有自己的 ChangeTracker，并登记租户 filter、审计 AOP 和 soft-delete 行为。
+3. Query endpoint 默认不为了统一而强开写事务；command 的事务由显式 UoW policy 控制，避免无意义地延长连接占用。
+4. 写场景中由 UoW 在执行流同步帧中建立事务；QuickSql 的 `BeginSessionTransaction()` 是跨异步帧共享事务的候选接口，必须针对 middleware/application service 的实际异步帧模型编写集成测试。
+5. 收集并校验所有参与 contexts 的待保存实体/事件，按依赖顺序保存；异常时回滚并保留原始异常。
+6. 成功提交后释放 scope、事务和 ChangeTracker。
+
+QuickSql `SaveChanges` 已自带事务策略，显式 UoW 与 ORM 内部事务的关系必须在实现阶段验证，避免重复嵌套事务或产生“半批提交”。不能依赖环境事务在所有 async 调用边界中自动传播；QuickSql 文档明确了 `AsyncLocal` 的父帧限制及 session-pinned 事务的用途。
+
+### 9.2 领域事件与集成事件
+
+- **本地领域事件**：由聚合产生，作用域限于当前进程和当前业务事务。默认在提交前由应用事件调度器处理，使同一 UoW 内的本地写入能一并提交；处理器不能做不可逆外部副作用。
+- **提交后回调**：用于提交成功后触发进程内通知/缓存失效等非原子操作；失败需记录、可重试或以失效重建保证一致性。
+- **集成事件**：代表模块/系统边界消息。在业务事务中写入同库 Outbox；Outbox dispatcher 在 commit 后投递到本地传输或 RabbitMQ，成功收到 publisher confirm 后标记完成。
+- Consumer 使用 Inbox/幂等键，在业务变更与消费记录可同库事务时一起提交；ack 在提交成功后发出。
+
+SQL 提交与 RabbitMQ 发布之间无法作单一原子提交。设计目标是 **at-least-once + 幂等去重 + 最终可恢复**，不是 exactly-once。每个事件包含稳定 message ID、类型/版本、tenant、correlation/causation 信息和发生时间，不在消息中携带访问令牌或不必要的个人数据。
+
+## 10. 本地队列、RabbitMQ 与 QuickJob
+
+### 10.1 业务消息队列
+
+| 属性 | Local provider | RabbitMQ provider |
+|---|---|---|
+| 目标用途 | 开发、单进程或明确允许丢失的内部异步任务 | 生产持久化消息、跨进程消费 |
+| 队列容量 | 有界；容量满时 backpressure 或按明确策略拒绝 | broker 管理 durable queue / persistent message |
+| 重启恢复 | 不保证；进程重启丢失未完成消息 | 结合持久化队列、消息和 publisher confirms 恢复 |
+| 交付语义 | 进程内尽力处理 | at-least-once；consumer 必须幂等 |
+| 重试 | 有界延迟重试，耗尽后显式失败记录/死信队列语义 | 有界重试、延迟策略、DLQ、人工 replay |
+
+统一 `IMessageBus` / producer/handler 契约，Local 与 RabbitMQ provider 使用相同的消息 envelope。Local 用有界 `Channel<T>` 或等价机制，不默认无限增长；当队列满时显式等待、拒绝或返回容量错误，不静默丢弃。对于 RabbitMQ，确认/拒绝顺序、重连、shutdown drain、死信与 retry topology 都是适配器职责。
+
+持久化要求通过 Outbox 保证“业务提交后消息最终可投递”。若应用直接调用 RabbitMQ producer 而绕过 Outbox，则必须显式接受数据库提交与消息投递之间的不一致窗口。
+
+### 10.2 定时及后台作业
+
+QuickJob 管理 cron/interval/once/on-demand 调度、并发门与重试策略。框架需提供 Host 生命周期托管和 scope-aware executor，使每次 handler 执行都获取新的 DI scope 和可选 UoW。
+
+QuickJob 当前默认 `InMemoryJobStore`，它不提供进程重启后的状态恢复。其 `IJobStore` 是独立扩展点；需要持久化/多实例协调时设计 `QuickSql` adapter，按 QuickJob store/lease 契约实现原子 claim、lease 过期和执行历史。RabbitMQ 不能自动替代此 store；job 处理时发送集成消息仍走消息队列模块。
+
+## 11. 审计、设置、对象存储和缓存
+
+### 11.1 审计
+
+审计记录至少区分请求审计、应用操作审计与实体变更审计，包含时间、actor、tenant、trace/correlation ID、模块/操作、实体标识、结果和脱敏后的变化摘要。审计记录需可配置保留期、可分页查询，必要时异步写入。
+
+审计日志是有明确留存/查询需求的业务或安全事实；普通诊断日志用于定位运行问题，二者不可互相替代。QuickSql AOP 可用于记录 SQL 观测、耗时、失败和慢查询，但 SQL 日志不是完整业务审计：应在应用操作/UoW 边界记录业务语义。密码、Authorization header、连接串、令牌、密钥和敏感列必须脱敏/排除。审计失败策略要按数据合规要求明确；安全关键操作不可无日志静默成功。
+
+### 11.2 Setting
+
+设置声明类型、默认值、可修改范围和敏感级别。推荐解析覆盖次序：
+
+```text
+系统默认 → 系统配置 → 租户设置 → 用户设置
+```
+
+用户级覆盖只能覆盖允许用户自定义的 key；敏感设置不通过普通设置 API 回显。缓存（可选 QuickRedis）需有一致的失效键和版本策略；数据库仍是持久化来源。
+
+`Spark.Settings` 表示运行期可变的业务设置，不替代 Host 部署配置或 secret management。启动期选项通过 .NET configuration/options 绑定并校验；密码、签名密钥、连接串和 provider 凭证只从受保护的环境/密钥系统读取，不写入普通租户/用户设置，也不通过管理 API 回显。
+
+### 11.3 对象存储
+
+统一 `IBlobStore`/`IObjectStorage` 合约，并通过 provider 能力声明区分上传、下载、删除、分段上传、签名 URL 等能力。MinIO 和阿里云 OSS 都是明确支持的目标，不假设它们由同一个 SDK 或完全相同的签名语义实现。
+
+- **MinIO provider**：作为独立 provider，通过 endpoint、region、凭证、TLS 和 MinIO SDK/API 配置接入；集成测试覆盖 path-style/virtual-host-style、分段上传、ETag/checksum 和预签名 URL，不因兼容协议标签而假设所有行为一致。
+- **阿里云 OSS provider**：独立对接 OSS 原生 SDK/API；处理 region/endpoint、bucket、服务端凭证/角色授权、STS 临时凭证和 OSS 签名 URL。MinIO 与 OSS 不共享未经验证的签名或能力假设。
+- **Local provider**：开发/测试时使用；限制根目录、规范化 object key 并防止路径穿越。
+- 数据库保存对象元数据（tenant、bucket/provider、object key、长度、content type、hash、创建者、时间），文件字节由 provider 保存。
+- 写入、删除、读取前验证当前用户与租户对该 object 的授权；不能因知道 object key 就获得访问权。
+- **所有远端 bucket/container 默认私有**，不配置 public-read；存储凭证放在受保护的 secret/role 配置中，不能写入源代码、公开配置样例或日志。
+- 大对象采用流式读写、取消令牌和大小限制；不将整个文件无界缓存在内存。
+- 需要直传/下载时只签发短 TTL 的预签名 URL/临时授权；签名前已完成对象授权检查，不把桶改为公开桶。若 provider 无安全签名能力，使用框架授权代理下载。
+- 文件扫描、内容类型校验、加密和保留期作为可插拔策略，不宣称对象 key 本身是安全机制。
+
+### 11.4 短信通知
+
+短信属于外部通知能力，不与 RabbitMQ 消息队列或 QuickJob 调度器混为一层。`Spark.Sms` 定义 `ISmsSender` 等 provider-neutral 契约，`Spark.Sms.Aliyun` 负责阿里云适配；通知应用服务将“发送短信”建模为明确命令。
+
+- 提供模板标识、经验证的模板参数、目标号码、业务用途和幂等/关联 ID；模板内容、签名、地区和发送频率由配置/供应商规则管理。
+- provider 凭证仅从受保护配置或云端角色凭证加载。号码、验证码、模板参数和 provider 原始错误在日志/审计中脱敏；验证码不能明文长期存储或重复回显。
+- 登录验证码、交易通知、营销短信需区分用途、有效期、退订/同意和速率限制策略；不能把验证码重试当作普通消息无限重发。
+- 通过 Outbox 在业务事务提交后调度发送，失败按有界退避重试；provider 超时可能造成“已发送但响应丢失”，因此尽可能传递幂等键，并将可能重复发送作为明确语义处理。
+- 保存发送状态/供应商消息 ID 和异步回执；回调需验证来源签名、抗重放并按 tenant/业务关联安全归档。供应商侧限流、余额不足、模板审核失败等错误映射为可观测的 provider 状态。
+- 阿里云是当前选定的 provider；SDK 版本、凭证来源、区域配置、模板/签名管理和回执 endpoint 在实现阶段定稿。其他供应商仍可新增独立 provider，不改变 `Spark.Sms` 契约。
+
+### 11.5 SignalR 实时通信
+
+`Spark.AspNetCore.SignalR` 面向已连接客户端推送实时状态、通知和进度；它不是可靠消息队列或事件持久化层。
+
+- Hub 的连接身份使用统一认证/授权管线；建立连接和加入 user/tenant group 时重新验证授权，group key 由服务端从可信的 `ICurrentUser` / `ICurrentTenant` 生成，不接受客户端任意指定其他用户或租户的 group。
+- 业务变更后的实时推送优先由已提交的领域/集成事件触发，避免在数据库事务提交前向客户端广播未最终成立的状态。
+- 消息只携带客户端需要的最小 DTO；重要业务通知仍保存到数据库或经 EventBus/Outbox 可靠投递，断线客户端可通过普通 API 补拉。
+- 多实例部署通过明确选定并验证兼容性的 SignalR backplane/托管服务扩展；QuickRedis 不因已有 Redis 客户端就自动视为 SignalR backplane。测试断线重连、组隔离、背压与实例扩展。
+- 连接/用户 presence 是短暂运行态，不作为用户在线的强一致事实或业务审计记录；限制连接数、消息大小、发送频率并对认证 token 做日志脱敏。
+
+### 11.6 缓存与 Redis
+
+`Spark.Caching` 提供 provider-neutral 缓存接口和默认本地缓存；应用服务依赖缓存契约，不直接依赖 QuickRedis 客户端。`Spark.Caching.QuickRedis` 将缓存契约适配到 QuickRedis，供多实例共享缓存使用。
+
+- 本地内存缓存只适用于单进程或允许节点间短暂不一致的场景；它不持久化，也不提供跨节点失效一致性。
+- 缓存项具有明确 key、TTL、大小/容量限制和序列化契约；写入数据后按业务规则失效或版本化相关缓存。可增加防击穿/并发合并，但不得无限缓存用户/租户高基数字段。
+- 数据库仍是权威来源；缓存不可用时是回源、拒绝还是降级由具体用例明确，不能静默返回伪造默认值。
+- 缓存 provider 不隐式承担 SignalR backplane 语义；多实例实时推送需单独选择并验证 backplane，不因使用 QuickRedis 就默认认为其兼容。
+
+## 12. 性能、可观测性与 .NET 11
+
+### 12.1 性能原则
+
+- API route、模块目录和静态注册优先由 source generator 生成，避免每请求反射、表达式编译和 `Reflection.Emit`。
+- 消费端优先 async API、`CancellationToken` 和 `ValueTask` 的合适场景；不为所有方法盲目改用 `ValueTask`，避免 API 复杂度大于收益。
+- 所有队列、并发 worker、批次和缓存均有可配置且有上限的容量；默认值应通过压测选定。
+- 利用 QuickSql/Redis 内置连接池和共享 schema metadata；按请求 scoped 的 ORM/DbContext 不可跨线程并发共享。
+- 优化 JSON/DTO、日志和审计热路径时先做 allocation/吞吐基准，再保留优化；避免把业务数据复制进过度通用的动态字典。
+- 对高基数 tenant/user/route 标签做指标保护；不将敏感标识当作无界 metric labels。
+
+### 12.2 源生成器与 AOT 边界
+
+建议生成器承担应用服务 endpoint、权限定义、模块静态清单和需要时的序列化 metadata，并在编译期给出诊断。运行时代码使用生成的强类型委托/注册表，不要求动态代码生成。
+
+QuickSql 已有实体源生成器与 AOT-safe 注册入口，但其文档给出的 G1-only 模式有适用限制（例如 Fluent 配置、动态驱动发现、部分投影/导航功能并不全在同一 AOT profile）。因此：
+
+- 普通 .NET 11 JIT 部署为第一支持基线。
+- AOT/trimming 是单独声明的兼容 profile；每个 provider/模块都需通过 linker analyzer、发布和真实执行冒烟测试。
+- 生成器自身可因 Roslyn 宿主限制采用独立目标框架；不能把 analyzer 的 TFM 与应用运行时 TFM 混为一谈。
+- 只有实测收益明确且完整测试后才启用 .NET 11 runtime feature flags，不因“最新”而默认打开。
+
+### 12.3 可观测性
+
+日志使用 `Microsoft.Extensions.Logging` 的结构化 API；Host 负责选择日志 backend/sink。`Spark.AspNetCore.Serilog` 是可选集成，用于 Serilog Host 配置与 HTTP request logging，不是必需依赖。通过 `ILogger`、`ActivitySource`、`Meter` 和标准健康检查暴露请求/模块/数据库/队列/job 的诊断接口。
+
+- 使用结构化字段和稳定事件模板；热路径优先 `LoggerMessage` source generation，避免字符串插值、无界对象序列化和高基数字段。
+- 在日志 scope 中关联 trace/correlation ID、模块/操作、tenant 及受限的 actor ID；不得默认记录 request/response body、密码、token、密钥、连接串、完整个人数据或原始 SQL 参数。脱敏在写入 provider 前执行。
+- 日志后端/传输失败不得伪装成持久成功；异步日志队列须有界，并暴露丢弃/积压指标。业务审计按 11.1 的持久化和失败策略执行，不能依赖普通日志 provider 作为唯一记录。
+- 定义 RabbitMQ 队列深度、重试/DLQ 数、Outbox 积压、job 延迟、QuickSql 慢查询和租户路由失败等指标。
+
+健康探针区分 liveness 与 readiness：liveness 只反映进程是否还能工作；readiness 反映启动是否完成及当前工作负载必需依赖是否可用。可选 provider 不应无条件阻断 readiness；健康响应不暴露连接串、内部异常或敏感配置，也不在每次探针请求中执行昂贵查询。迁移与初始化由部署/DbMigrator 流程负责，不由探针触发。
+
+## 13. 概念性使用方式
+
+Program.cs 保持 ABP 风格的薄启动入口：创建 Host、指定唯一根模块、构建和运行。业务模块与 provider 组合放在 `OrdersHttpApiHostModule`，不在启动文件里铺开一串 `AddXxx` 配置。模块注册与 Options 配置调用已在 Spark.Core 实现；HTTP endpoint 与 Scalar 尚未实现。
+
+```csharp
+using Spark.Modularity;
+using Spark.Options;
+using Spark.AspNetCore;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddSparkApplication<OrdersHttpApiHostModule>();
+builder.Services.AddSparkOptions<MinioOptions>(builder.Configuration)
+    .Validate(options => Uri.TryCreate(options.Endpoint, UriKind.Absolute, out _),
+        "Minio endpoint must be an absolute URI.");
+
+var app = builder.Build();
+app.UseSparkExceptionHandler();
+await app.RunAsync();
+```
+
+`AddSparkApplication` 注册的 hosted service 会在 Host 启动时初始化模块，并在关闭时逆序清理；标准 Options 启动校验在 hosted service 启动前执行。`AddSparkOptions<TOptions>(configuration)` 默认使用类型名去掉末尾 `Options` 作为 section（如 `MinioOptions` → `Minio`），也可传入显式 section name。`SparkError` / `SparkResult<T>` 提供与 HTTP envelope 无关的应用错误结果；HTTP 层可用 `ToApiResult` 转换。`OrdersHttpApiHostModule` 作为组合根依赖业务模块、`SparkAspNetCoreModule` 及所选 provider；HTTP endpoint 与 Scalar 接入仍属后续阶段。宿主配置仍来自标准 .NET configuration 和环境变量，不把业务装配逻辑塞回 Program.cs。
+
+应用服务概念示例：
+
+```csharp
+using Microsoft.AspNetCore.Authorization;
+using Spark.AspNetCore.HttpApi.Abstractions;
+
+[Authorize(BlobPermissions.Files.Default)]
+public interface IBlobAppService : IApplicationService
+{
+    [HttpGet("/api/blobs/{id}")]
+    ValueTask<BlobDto> GetAsync(long id, CancellationToken cancellationToken);
+}
+```
+
+`Authorize` 是 `Microsoft.AspNetCore.Authorization.AuthorizeAttribute`；其字符串构造参数表示 policy name。`BlobPermissions.Files.Default` 是 Blob 模块定义的稳定策略/权限常量，由 `Spark.Authorization` 的 policy provider/requirements 解析；源生成器保留该 policy metadata 到生成的 endpoint。该 policy 做通用权限预检；若需验证具体 Blob 的所有权/租户归属，应用服务加载 Blob 后还必须调用 `Spark.Authorization.Abstractions` 的资源授权契约。Contracts 仅引用 Authorization abstractions 和 HttpApi metadata abstractions，不依赖 ASP.NET Core Host/runtime；用户代码通过 `ICurrentTenant` / `ICurrentUser` 获取执行上下文，不直接依赖 HTTP request context。
+
+## 14. 分阶段实现与验证建议
+
+除 Phase 1 及 HTTP 基础行为已落地部分外，以下列出后续实现顺序。`Spark.Core` 提供 `[DependsOn]`、模块依赖图校验、按依赖顺序执行服务配置阶段、`AddSparkApplication<T>()` 注册入口、Host 托管的异步初始化/逆序关闭、`AddSparkOptions<TOptions>()` 启动校验，以及 `SparkError` / `SparkResult<T>`。`Spark.AspNetCore` 提供统一 envelope、应用结果映射和全局异常处理。实现与测试位于 `src/` 和 `tests/Spark.Core.Tests`。模块扫描目前使用显式依赖属性，不做全程序集扫描；源生成模块清单作为后续优化。
+
+### Phase 1 — Core 与模块骨架
+
+- 建立 .NET 11 host、模块依赖图、选项校验、生命周期和错误/结果契约。
+- 测试启动顺序、依赖环/缺失模块诊断、shutdown 和 scope 释放。
+
+### Phase 2 — HTTP API、对象映射/验证、载荷加密、Scalar 与统一行为
+
+- 实现应用服务 generator、路由/绑定/授权 metadata、对象映射与验证管线、可选载荷加解密、全局异常与 envelope、OpenAPI 聚合和 Scalar。
+- 测试重复路由、无效签名诊断、映射字段白名单、验证分层、加密协议互操作/篡改/重放/密钥轮换、限流与 429、幂等键并发重放/内容冲突、序列化、HTTP status 和错误脱敏。
+
+### Phase 3 — Security、Identity/Authentication、Authorization 与 MultiTenancy
+
+- 实现用户/角色/权限 schema、自定义 JWT/refresh token、安全策略、租户解析和混合存储路由。
+- 进行跨租户读取/写入、SaveChanges/bulk/raw SQL 边界、权限缓存失效、token rotation/replay 的负向测试。
+
+### Phase 4 — QuickSql UoW、领域事件、审计和设置
+
+- 构建 scoped ORM/模块 DbContext 注册、独立 DbMigrator、按模块聚合 schema、版本化 SQL migration、种子初始化、UoW 事务策略、审计和设置覆盖规则；测试提交/回滚、迁移重跑/失败恢复、种子幂等、事件顺序、审计脱敏和多 DB 限制。
+- 验证 QuickSql `BeginSessionTransaction` 与实际调用链、实体跟踪和事务嵌套行为。
+
+### Phase 5 — 消息、后台作业、实时通信、通知与存储 provider
+
+- 实现 bounded local queue、RabbitMQ、Outbox/Inbox、QuickJob Host/执行 scope、QuickSql `IJobStore` adapter、SignalR、短信 provider、MinIO、阿里云 OSS 和 local storage。
+- 做 broker/数据库重启恢复、publisher confirm 后重放、重复消费幂等、DLQ replay、job lease 过期及 provider 故障测试、SignalR 认证/租户 group 隔离、短信回执/重试、大文件流式与私有访问测试。
+
+### Phase 6 — 性能、兼容性与发布
+
+- 为核心请求、生成 API、QuickSql UoW、事件/队列和对象存储建立可重复基准与性能预算。
+- 评估普通 JIT 的 .NET 11 支持；逐模块验证 trimming/AOT profile，不把未覆盖的 profile 宣称为支持。
+- 输出 quick-start sample、模块开发文档、配置参考、升级/迁移说明和可观测性指南。
+
+### 质量门槛
+
+- 所有异步入口传递取消令牌；后台停止时有有界 drain/shutdown 时间。
+- liveness/readiness 探针分别验证进程存活和必需依赖就绪，不泄露敏感诊断信息。
+- 用户和租户隔离测试覆盖读、更新、删除、跟踪保存、批量和原生 SQL 等每种暴露写路径。
+- 持久消息消费者测试覆盖 crash window 与至少一次投递；不以仅运行一次的单测证明恢复能力。
+- 性能要求用明确工作负载、硬件/运行时和 P50/P95/P99、吞吐、分配量记录；没有可比基准时只报告事实，不写相对性能宣传。
+
+## 15. 需要在实施阶段再定的事项
+
+以下不阻塞本架构提案，但开始代码实现前必须结合目标用户和实际驱动定稿：
+
+- 框架最终命名、项目/包拆分数量与版本策略。
+- 具体默认数据库 provider、DbMigrator 的版本表/脚本发布格式及租户数据库自动建库边界。
+- RabbitMQ 客户端库、重试拓扑、DLQ 运维/replay 权限和消息 schema 演进规则。
+- 用户登录方式、密码策略、MFA/外部 OIDC 是否纳入 v1。
+- MinIO 与阿里云 OSS provider 的 SDK/STS/临时授权策略、兼容性测试矩阵，以及对象加密/KMS/病毒扫描和多区域策略。
+- 阿里云短信 SDK 版本、模板/签名审批流程、国家/地区策略与发送配额。
+- 对象映射生成器支持的映射语法范围、是否提供可选第三方验证器适配器。
+- 默认响应 envelope 的错误码目录、分页/批量 API 约定，以及首个公开 API 采用的版本来源和弃用策略。
+- 性能目标的数字门槛、压测硬件、Native AOT 是否作为 v1 支持承诺。

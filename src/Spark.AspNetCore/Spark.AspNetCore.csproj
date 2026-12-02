@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Spark.AspNetCore</PackageId>
+    <Description>ASP.NET Core response and exception handling integration for Spark.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\Spark.Core\Spark.Core.csproj" />
+  </ItemGroup>
+</Project>
