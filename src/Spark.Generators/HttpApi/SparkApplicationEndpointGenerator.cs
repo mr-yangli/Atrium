@@ -590,8 +590,30 @@ public sealed class SparkApplicationEndpointGenerator : IIncrementalGenerator
         }
 
         source.AppendLine(") =>")
-            .AppendLine("        {")
-            .Append("            var ")
+            .AppendLine("        {");
+
+        var validationParameters = endpoint.Parameters
+            .Where(static parameter => parameter.BindingKind is BindingKind.Route or BindingKind.Query or BindingKind.Body)
+            .ToArray();
+        if (validationParameters.Length > 0)
+        {
+            var cancellationToken = endpoint.Parameters
+                .FirstOrDefault(static parameter => parameter.BindingKind == BindingKind.CancellationToken);
+            var cancellationTokenExpression = cancellationToken is null
+                ? httpContextName + ".RequestAborted"
+                : EscapeIdentifier(cancellationToken.Symbol.Name);
+
+            foreach (var parameter in validationParameters)
+            {
+                AppendParameterValidation(
+                    source,
+                    parameter,
+                    httpContextName,
+                    cancellationTokenExpression);
+            }
+        }
+
+        source.Append("            var ")
             .Append(serviceName)
             .Append(" = global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<")
             .Append(endpoint.ServiceType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
@@ -686,6 +708,84 @@ public sealed class SparkApplicationEndpointGenerator : IIncrementalGenerator
         }
 
         return identifier;
+    }
+
+    private static void AppendParameterValidation(
+        StringBuilder source,
+        ParameterModel parameter,
+        string httpContextName,
+        string cancellationTokenExpression)
+    {
+        var parameterName = EscapeIdentifier(parameter.Symbol.Name);
+        var parameterType = parameter.Symbol.Type;
+        var validationType = GetValidationType(parameterType)
+            .ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var valueExpression = parameterType is INamedTypeSymbol
+        {
+            OriginalDefinition.SpecialType: SpecialType.System_Nullable_T
+        }
+            ? parameterName + ".Value"
+            : parameterName;
+        var validationCall = "global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions"
+            + ".GetRequiredService<global::Spark.Validation.ISparkValidationService<"
+            + validationType
+            + ">>("
+            + httpContextName
+            + ".RequestServices).ValidateAsync("
+            + valueExpression
+            + ", "
+            + cancellationTokenExpression
+            + ")";
+
+        if (parameterType.IsReferenceType
+            || parameterType is INamedTypeSymbol
+            {
+                OriginalDefinition.SpecialType: SpecialType.System_Nullable_T
+            })
+        {
+            source.Append("            if (")
+                .Append(parameterName)
+                .AppendLine(" is not null)")
+                .AppendLine("            {")
+                .Append("                await ")
+                .Append(validationCall)
+                .AppendLine(".ConfigureAwait(false);")
+                .AppendLine("            }");
+
+            if (parameterType.IsReferenceType
+                && parameterType.NullableAnnotation != NullableAnnotation.Annotated)
+            {
+                source.AppendLine("            else")
+                    .AppendLine("            {")
+                    .AppendLine("                throw new global::Spark.Validation.SparkValidationException(")
+                    .AppendLine("                    new global::Spark.Validation.SparkValidationError[]")
+                    .AppendLine("                    {")
+                    .Append("                        new global::Spark.Validation.SparkValidationError(")
+                    .Append(SymbolDisplay.FormatLiteral(
+                        parameter.BindingName ?? parameter.Symbol.Name,
+                        quote: true))
+                    .AppendLine(", \"Validation.Required\", \"The value is required.\")")
+                    .AppendLine("                    });")
+                    .AppendLine("            }");
+            }
+
+            return;
+        }
+
+        source.Append("            await ")
+            .Append(validationCall)
+            .AppendLine(".ConfigureAwait(false);");
+    }
+
+    private static ITypeSymbol GetValidationType(ITypeSymbol type)
+    {
+        if (type is INamedTypeSymbol nullableType
+            && nullableType.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        {
+            return nullableType.TypeArguments[0];
+        }
+
+        return type.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
     }
 
     private static void AppendBoundParameter(StringBuilder source, ParameterModel parameter)

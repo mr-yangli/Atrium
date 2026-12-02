@@ -49,6 +49,40 @@ public sealed class SparkValidationTests
     }
 
     [Fact]
+    public async Task ValidationService_RecursivelyCollectsNestedErrorsWithMemberPaths()
+    {
+        using var provider = CreateProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var validationService = scope.ServiceProvider
+            .GetRequiredService<ISparkValidationService<NestedRequest>>();
+
+        var exception = await Assert.ThrowsAsync<SparkValidationException>(
+            async () => await validationService.ValidateAsync(
+                new NestedRequest
+                {
+                    Address = new NestedAddress(),
+                    Items = [new NestedItem()]
+                }));
+
+        Assert.Equal(2, exception.Errors.Count);
+        Assert.Contains(exception.Errors, static error => error.MemberName == "Address.City");
+        Assert.Contains(exception.Errors, static error => error.MemberName == "Items[0].Name");
+    }
+
+    [Fact]
+    public async Task ValidationService_DoesNotRecurseForeverForCyclicObjects()
+    {
+        using var provider = CreateProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var validationService = scope.ServiceProvider
+            .GetRequiredService<ISparkValidationService<CyclicRequest>>();
+        var request = new CyclicRequest { Name = "valid" };
+        request.Child = request;
+
+        await validationService.ValidateAsync(request);
+    }
+
+    [Fact]
     public async Task ValidationService_RunsCustomValidatorsAndPreservesTheirErrorCodes()
     {
         var services = new ServiceCollection();
@@ -136,6 +170,33 @@ public sealed class SparkValidationTests
     {
         [Required(ErrorMessage = "Name is required.")]
         public string? Name { get; init; }
+    }
+
+    private sealed class NestedRequest
+    {
+        public NestedAddress? Address { get; init; }
+
+        public List<NestedItem>? Items { get; init; }
+    }
+
+    private sealed class NestedAddress
+    {
+        [Required]
+        public string? City { get; init; }
+    }
+
+    private sealed class NestedItem
+    {
+        [Required]
+        public string? Name { get; init; }
+    }
+
+    private sealed class CyclicRequest
+    {
+        [Required]
+        public string? Name { get; init; }
+
+        public CyclicRequest? Child { get; set; }
     }
 
     private sealed class BlockedNameValidator : ISparkValidator<CreateRequest>

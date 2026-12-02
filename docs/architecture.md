@@ -441,7 +441,7 @@ public override void ConfigureServices(SparkModuleContext context)
 3. **领域不变量**：聚合在创建/变更时自行维护业务状态合法性；不能只依赖 HTTP 验证器，因为同一用例也可能由 job 或消息调用。
 4. **持久化契约校验**：QuickSql 的实体契约/生成验证用于实体元数据和数据写入形状等约束，不等于应用请求 DTO 的完整业务验证，也不能取代领域不变量。
 
-`Spark.Validation` 提供有类型的验证器/执行服务、DataAnnotations 默认实现及结构化错误；当前 DataAnnotations 适配器不递归遍历嵌套对象。应用服务可显式调用验证服务，后续动态 API 生成器应在调用应用服务前接入该服务。跨字段、嵌套对象或依赖服务的规则通过有类型的自定义 validator 实现。第三方验证库可做可选适配器，不应成为 Core/Domain 的强制依赖。ASP.NET Core 异常处理器将 `SparkValidationException` 映射为统一 400 envelope；验证消息必须是安全、面向用户的内容，验证失败不得静默忽略或转换成成功响应。
+`Spark.Validation` 提供有类型的验证器/执行服务、DataAnnotations 默认实现及结构化错误。DataAnnotations 适配器递归验证嵌套对象和集合，并用点号/索引生成稳定成员路径（如 `Address.City`、`Items[0].Name`）；循环对象图只沿当前递归路径去重。动态 API 在调用应用服务前验证 route/query/body 输入参数，跳过 `CancellationToken` 和 `[FromServices]` 依赖。跨字段或依赖服务的规则通过有类型的自定义 validator 实现。第三方验证库可做可选适配器，不应成为 Core/Domain 的强制依赖。ASP.NET Core 异常处理器将 `SparkValidationException` 映射为统一 400 envelope；验证消息必须是安全、面向用户的内容，验证失败不得静默忽略或转换成成功响应。
 
 ## 6. 动态 API 与 HTTP 管线
 
@@ -453,11 +453,12 @@ public override void ConfigureServices(SparkModuleContext context)
 
 - 显式 HTTP 方法和 route template、endpoint 名称及 `MapMethods` 注册代码。
 - 用 `[FromRoute]`、`[FromQuery]`、`[FromBody]`、`[FromServices]` 标注参数绑定；未标注的参数（除 `CancellationToken` 外）会产生编译诊断。route placeholder 必须与 route 参数匹配，Body 参数最多一个；参数的编译期默认值会保留到生成的 handler。
+- 生成 handler 在调用应用服务前通过 `ISparkValidationService<T>` 验证 route/query/body 输入，跳过服务依赖和 `CancellationToken`；验证错误走统一 400 envelope。
 - `Task`、`Task<T>`、`ValueTask`、`ValueTask<T>` 返回值；普通结果包装为统一 envelope，`SparkResult<T>` 通过 `ToApiResult` 保留失败 HTTP status。
 - 方法上的 `AuthorizeAttribute` / `AllowAnonymousAttribute` 元数据；Host 仍需配置并启用标准 ASP.NET Core Authorization middleware。
 - 编译期检查重复 HTTP method/route、无法绑定参数、非法 service method，并给出诊断。
 
-服务实现仍由业务模块显式注册到 DI；生成器只暴露接口 endpoint，不自动实例化或注册业务实现。每个包含应用服务契约的 consumer compilation 单独生成扩展，Host 显式映射各业务模块生成的方法；首版只扫描接口上直接声明的路由方法，不做运行时程序集扫描。`MapGroup` 约定、版本/标签/OpenAPI operation metadata 和验证服务接入仍待实现。
+服务实现仍由业务模块显式注册到 DI；生成器只暴露接口 endpoint，不自动实例化或注册业务实现。每个包含应用服务契约的 consumer compilation 单独生成扩展，Host 显式映射各业务模块生成的方法；首版只扫描接口上直接声明的路由方法，不做运行时程序集扫描。`MapGroup` 约定、版本/标签和 OpenAPI operation metadata 仍待实现。
 
 端点路由优先通过显式属性声明；约定可以做快捷方式，但遇到歧义须在编译期报诊断。生成器不生成实体/DTO 反序列化器的替代品，不假定所有方法都支持 AOT。
 
@@ -785,7 +786,7 @@ public interface IBlobAppService : IApplicationService
 
 ## 14. 分阶段实现与验证建议
 
-除 Phase 1、HTTP 基础行为、首版动态 API endpoint 生成、验证基础服务和 Mapperly 映射生成集成已落地部分外，以下列出后续实现顺序。`Spark.Core` 提供 `[DependsOn]`、模块依赖图校验、按依赖顺序执行服务配置阶段、`AddSparkApplication<T>()` 注册入口、Host 托管的异步初始化/逆序关闭、`AddSparkOptions<TOptions>()` 启动校验，以及 `SparkError` / `SparkResult<T>`。`Spark.Validation` 提供 DataAnnotations 和自定义验证器执行服务。`Spark.ObjectMapping` 提供显式强类型映射契约和 DI 注册，`Spark.ObjectMapping.Mapperly` 提供 Mapperly 源生成器集成。`Spark.AspNetCore` 提供统一 envelope、应用结果映射、全局异常处理和首版动态 API 源生成。实现与测试位于 `src/` 和 `tests/Spark.Core.Tests`。模块扫描目前使用显式依赖属性，不做全程序集扫描；源生成模块清单仍待实现。
+除 Phase 1、HTTP 基础行为、首版动态 API endpoint 生成与请求验证、递归 DataAnnotations 验证和 Mapperly 映射生成集成已落地部分外，以下列出后续实现顺序。`Spark.Core` 提供 `[DependsOn]`、模块依赖图校验、按依赖顺序执行服务配置阶段、`AddSparkApplication<T>()` 注册入口、Host 托管的异步初始化/逆序关闭、`AddSparkOptions<TOptions>()` 启动校验，以及 `SparkError` / `SparkResult<T>`。`Spark.Validation` 提供 DataAnnotations 和自定义验证器执行服务。`Spark.ObjectMapping` 提供显式强类型映射契约和 DI 注册，`Spark.ObjectMapping.Mapperly` 提供 Mapperly 源生成器集成。`Spark.AspNetCore` 提供统一 envelope、应用结果映射、全局异常处理和首版动态 API 源生成。实现与测试位于 `src/` 和 `tests/Spark.Core.Tests`。模块扫描目前使用显式依赖属性，不做全程序集扫描；源生成模块清单仍待实现。
 
 按功能跟踪的可勾选实现进度见 [todo.md](./todo.md)；本节保留目标阶段和架构验证建议。
 

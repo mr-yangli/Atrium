@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
@@ -8,8 +9,11 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
+using Spark.AspNetCore.Http;
 using Spark.AspNetCore.HttpApi;
+using Spark.AspNetCore;
 using Spark.Results;
+using Spark.Validation.DependencyInjection;
 using Xunit;
 
 namespace Spark.Core.Tests;
@@ -64,19 +68,39 @@ public sealed class SparkDynamicApiTests
         using var client = CreateClient(application);
         using var response = await client.PostAsync(
             "/api/users",
-            new StringContent("""{"name":"Ada"}""", Encoding.UTF8, "application/json"));
+            new StringContent(
+                """{"name":"Ada","address":{"city":"London"}}""",
+                Encoding.UTF8,
+                "application/json"));
 
         Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
         using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
         Assert.Equal("Ada", document.RootElement.GetProperty("data").GetProperty("name").GetString());
+
+        using var invalidResponse = await client.PostAsync(
+            "/api/users",
+            new StringContent(
+                """{"name":"","address":{"city":""}}""",
+                Encoding.UTF8,
+                "application/json"));
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, invalidResponse.StatusCode);
+        using var invalidDocument = await JsonDocument.ParseAsync(await invalidResponse.Content.ReadAsStreamAsync());
+        var invalidRoot = invalidDocument.RootElement;
+        Assert.Equal("ValidationFailed", invalidRoot.GetProperty("code").GetString());
+        var errors = invalidRoot.GetProperty("data").EnumerateArray().ToArray();
+        Assert.Contains(errors, static error => error.GetProperty("memberName").GetString() == "Name");
+        Assert.Contains(errors, static error => error.GetProperty("memberName").GetString() == "Address.City");
     }
 
     private static async Task<WebApplication> StartApplicationAsync()
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddSparkValidation();
+        builder.Services.AddExceptionHandler<SparkExceptionHandler>();
         builder.Services.AddSingleton<IUserApplicationService, TestUserApplicationService>();
         var application = builder.Build();
+        application.UseSparkExceptionHandler();
         application.MapSparkCoreTestsApplicationEndpoints();
         await application.StartAsync();
         return application;
@@ -135,6 +159,11 @@ public sealed class TestUserApplicationService : IUserApplicationService
                 new SparkError("Users.NotFound", "The requested user was not found.")));
 }
 
-public sealed record DynamicCreateUserRequest(string Name);
+public sealed record DynamicCreateUserRequest(
+    [property: Required(ErrorMessage = "Name is required.")] string? Name,
+    [property: Required] DynamicAddressRequest? Address);
+
+public sealed record DynamicAddressRequest(
+    [property: Required(ErrorMessage = "City is required.")] string? City);
 
 public sealed record DynamicUserResponse(int Id, bool IncludeDetails, string? Name, int Count);
