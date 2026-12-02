@@ -1,19 +1,52 @@
 namespace Spark.MultiTenancy;
 
+/// <summary>What a contributor concluded about the tenant for the current request.</summary>
+public enum TenantResolveOutcomeKind
+{
+    /// <summary>The contributor saw no tenant information; the next contributor decides.</summary>
+    NotHandled = 0,
+
+    /// <summary>The contributor deliberately selected the host scope.</summary>
+    Host = 1,
+
+    /// <summary>The contributor resolved a tenant that still has to pass trust validation.</summary>
+    Tenant = 2,
+
+    /// <summary>
+    /// The request named a tenant that is unknown or disabled. This is a rejection rather than a miss:
+    /// answering it with the host scope would hand the caller a wider visibility than it requested.
+    /// </summary>
+    Unknown = 3,
+}
+
 /// <summary>Outcome of one tenant resolution contributor.</summary>
-/// <param name="Handled">Whether the contributor produced a decision and the chain must stop.</param>
-/// <param name="Tenant">The resolved tenant, when <paramref name="Handled"/> is <see langword="true"/>.</param>
+/// <param name="Kind">What the contributor concluded.</param>
+/// <param name="Tenant">The resolved tenant; only set when <paramref name="Kind"/> is
+/// <see cref="TenantResolveOutcomeKind.Tenant"/>.</param>
 /// <param name="Source">Where the candidate came from, which determines the trust requirement.</param>
-public readonly record struct TenantResolveOutcome(bool Handled, TenantInfo? Tenant, TenantResolveSource Source)
+public readonly record struct TenantResolveOutcome(
+    TenantResolveOutcomeKind Kind,
+    TenantInfo? Tenant,
+    TenantResolveSource Source)
 {
     /// <summary>Signal that the contributor found no tenant information.</summary>
-    public static TenantResolveOutcome NotHandled { get; } = new(false, null, TenantResolveSource.None);
+    public static TenantResolveOutcome NotHandled { get; } =
+        new(TenantResolveOutcomeKind.NotHandled, null, TenantResolveSource.None);
 
     /// <summary>Signal that this contributor selected the host scope deliberately.</summary>
-    public static TenantResolveOutcome Host(TenantResolveSource source) => new(true, null, source);
+    public static TenantResolveOutcome Host(TenantResolveSource source) =>
+        new(TenantResolveOutcomeKind.Host, null, source);
 
     /// <summary>Signal that this contributor resolved the given tenant.</summary>
-    public static TenantResolveOutcome Resolved(TenantInfo tenant, TenantResolveSource source) => new(true, tenant, source);
+    public static TenantResolveOutcome Resolved(TenantInfo tenant, TenantResolveSource source)
+    {
+        ArgumentNullException.ThrowIfNull(tenant);
+        return new TenantResolveOutcome(TenantResolveOutcomeKind.Tenant, tenant, source);
+    }
+
+    /// <summary>Signal that the request referenced a tenant that cannot be resolved.</summary>
+    public static TenantResolveOutcome Unknown(TenantResolveSource source) =>
+        new(TenantResolveOutcomeKind.Unknown, null, source);
 }
 
 /// <summary>Ambient services available to tenant resolution contributors.</summary>
@@ -28,8 +61,9 @@ public interface ITenantResolveContext
 
 /// <summary>Contributes a tenant candidate during resolution.</summary>
 /// <remarks>
-/// Contributors run in registration order and the first handled outcome wins. A contributor must not
-/// promote untrusted client input into a tenant; the pipeline validates those sources afterwards.
+/// Contributors run in registration order and the first outcome other than
+/// <see cref="TenantResolveOutcomeKind.NotHandled"/> wins. A contributor must not promote untrusted
+/// client input into a tenant; the pipeline validates those sources afterwards.
 /// </remarks>
 public interface ITenantResolveContributor
 {
@@ -65,6 +99,12 @@ public sealed record TenantResolution(
 {
     /// <summary>Gets whether the resolution selected a tenant.</summary>
     public bool IsAvailable => Tenant is not null;
+
+    /// <summary>
+    /// Gets whether a candidate was refused. A refusal must not be downgraded to the host scope, because
+    /// the caller explicitly asked for a tenant the framework could not authorize.
+    /// </summary>
+    public bool IsRejected => !IsValidated && FailureReason is not null;
 }
 
 /// <summary>Exposes the tenant resolution facts recorded for the current scope.</summary>

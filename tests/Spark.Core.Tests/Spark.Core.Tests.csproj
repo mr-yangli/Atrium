@@ -27,6 +27,7 @@
     <ProjectReference Include="..\..\src\Spark.AspNetCore.Scalar\Spark.AspNetCore.Scalar.csproj" />
     <ProjectReference Include="..\..\src\Spark.Security\Spark.Security.csproj" />
     <ProjectReference Include="..\..\src\Spark.MultiTenancy.Abstractions\Spark.MultiTenancy.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Spark.MultiTenancy\Spark.MultiTenancy.csproj" />
     <ProjectReference Include="..\..\src\Spark.Caching\Spark.Caching.csproj" />
   </ItemGroup>
 </Project>

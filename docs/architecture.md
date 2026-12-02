@@ -471,8 +471,8 @@ API 版本解析和 endpoint metadata 归 `Spark.AspNetCore.HttpApi`；首个公
 Forwarded headers / request limits
 → outer exception handler
 → correlation + tracing / routing
-→ tenant resolution and validation
 → authentication (JWT)
+→ tenant resolution and validation
 → authorization (permission policy)
 → ASP.NET Core rate limiter
 → optional SparkPayloadProtection
@@ -482,7 +482,7 @@ Forwarded headers / request limits
 → response mapping
 ```
 
-按此顺序配置 `UseSparkRateLimiter()`（必须在 routing 后；使用主体 partition 时应在 authentication 后）、`UseSparkPayloadProtection()`、`UseSparkIdempotency()` 和内层 `UseSparkExceptionHandler()`。载荷保护先解密，使幂等摘要基于解密后的请求，并在响应回程加密已缓存的明文 envelope。内层异常处理器应位于幂等 middleware 内部，使 endpoint 的验证/业务错误也可重放；可在 routing 前另注册外层异常处理器，覆盖前置管线及幂等 provider 错误。认证/授权短路响应仍不加密。租户解析不能信任任意请求头直接切换数据；允许客户端选择租户时，必须在认证后验证用户成员关系。
+按此顺序配置 `UseSparkRateLimiter()`（必须在 routing 后；使用主体 partition 时应在 authentication 后）、`UseSparkTenantResolution()`、`UseSparkPayloadProtection()`、`UseSparkIdempotency()` 和内层 `UseSparkExceptionHandler()`。租户解析排在认证之后：令牌中的 tenant claim 只有在 principal 通过认证后才可信，客户端自选租户的成员校验同样需要已认证主体，放在认证前等于让未验证请求挑选数据边界。载荷保护先解密，使幂等摘要基于解密后的请求，并在响应回程加密已缓存的明文 envelope。内层异常处理器应位于幂等 middleware 内部，使 endpoint 的验证/业务错误也可重放；可在 routing 前另注册外层异常处理器，覆盖前置管线及幂等 provider 错误。认证/授权短路响应仍不加密。租户解析不信任任意请求头：只有 `DomainMappings` 里的受信域名可直接决定租户，header/query 候选必须先通过成员校验；被拒绝的候选返回 403，不会退回 host 作用域而扩大可见范围。
 
 ### 6.3 统一响应与异常
 

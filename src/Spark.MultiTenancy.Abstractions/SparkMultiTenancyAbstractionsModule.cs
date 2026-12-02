@@ -14,7 +14,9 @@ public sealed class SparkMultiTenancyAbstractionsModule : SparkModule
     public override void ConfigureServices(SparkModuleContext context)
     {
         context.Services.TryAddSingleton<ICurrentTenant, CurrentTenant>();
-        context.Services.TryAddScoped<ITenantResolutionContext, TenantResolutionContext>();
+        context.Services.TryAddScoped<TenantResolutionContext>();
+        context.Services.TryAddScoped<ITenantResolutionContext>(
+            static services => services.GetRequiredService<TenantResolutionContext>());
     }
 
     /// <inheritdoc />
