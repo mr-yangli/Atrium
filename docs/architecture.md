@@ -764,16 +764,53 @@ QuickJob 当前默认 `InMemoryJobStore`，它不提供进程重启后的状态�
 字段忽略与脱敏按 ABP 的三档机制对齐，命名统一加 `Spark` 前缀：
 
 - `[DisableSparkAuditing]` 可标注在应用服务类型、方法、**参数**和实体属性上；标注参数时保留参数名、把值替换为 `null`（ABP 就是这个语义），而不是整条不记。
-- `SparkAuditLoggingOptions.IgnoredEntityTypes` / `IgnoredParameterNames` / `IgnoredPropertyNames` / `IgnoredUrlPrefixes` 做类型、名字、URL 前缀级排除；`EntityHistorySelectors` 决定哪些实体参与变更审计。
+- `SparkAuditLoggingOptions.IgnoredEntityTypeNames` / `IgnoredParameterNames` / `IgnoredPropertyNames` / `IgnoredUrlPrefixes` 做类型、名字、URL 前缀级排除；`EntityHistorySelectors` 决定哪些实体参与变更审计。
 - 值一律走 `ISparkAuditValueRedactor`：命中敏感名（password/token/secret/stamp/authorization/connectionstring/apikey/salt/hash 等子串）替换为 `***`；超长按 `MaxValueLength` 截断并附 SHA-256 短摘要（不同长值仍可区分，但不落原文）；二进制只存长度+摘要。
 
 与 ABP 有意不同的三点，写清楚免得被当成抄漏：
 
-1. **响应内容默认不记**。ABP 不存响应体；这里按需求支持记录，但只在 `ResponseCapture.Enabled` 打开、且路径不在排除清单、Content-Type 为 JSON、长度截断的前提下写。`/api/auth/**` 与登录/刷新/登出端点始终排除，否则 refresh token 会进审计库。
+1. **响应内容默认不记**。ABP 不存响应体；这里按需求支持记录，但只在 `CaptureResponses = true`、路径不在排除清单、Content-Type 为 JSON、长度截断的前提下写（选项全名见 §11.1.2）。`/api/auth/**` 与登录/刷新/登出端点始终排除，否则 refresh token 会进审计库。
 2. **审计写入失败默认抛出**（ABP 的 `HideErrors` 默认 `true` 会吞）。安全关键操作不能无记录静默成功；要吞就显式设 `HideFailures = true` 并由实现自己写诊断日志。
 3. 审计行**与业务写同一个事务**提交（ABP 用独立 UoW 保存审计）。因此回滚时审计也不留，不会记录一个没真正发生的变更；需要记录"被拒绝/失败"的操作时显式 `SubmitAsync(denied|failure, ...)`。
+4. **实体变更默认全采集**（ABP 默认一条都不记，必须显式 `AddAllEntities()`）。前提是我们有强制脱敏器与长度上限，不会把凭证原文写进审计表；真要省空间就用 `IgnoredEntityTypeNames` / `EntityHistorySelectors` 收窄，而不是默认关闭。
 
 扩展点：`ISparkAuditLogContributor.PreContribute/PostContribute`（对齐 ABP 的 `AuditLogContributor`），以及 `ISparkAuditStore` 替换落库实现。请求侧的 URL/method/status/耗时/响应体采集由 `Spark.AuditLogging` 自带的 ASP.NET Core 中间件 `UseSparkAuditLogging()` 负责，放在 `UseSparkTenantResolution()` 之后，这样 actor 与 tenant 已可信。
+
+#### 11.1.2 审计配置面（实现照此命名，不再另起一套）
+
+`SparkAuditLoggingOptions` 是唯一配置入口，分组如下。**已实现**的字段标 ✓，22:00 要补的标待办：
+
+| 分组 | 选项（默认值） | 含义 |
+| --- | --- | --- |
+| 总开关 | `IsEnabled` = `true` ✓ | 关掉后完全不采集、不写库 |
+| | `ApplicationName` = 入口程序集名 | 多应用共库时区分来源 |
+| | `IsEnabledForAnonymousUsers` = `true` | 只留已认证主体时置 false |
+| 采集范围 | `IsEnabledForSafeRequests` = `false` | GET/HEAD/QUERY 默认不记（对齐 ABP `IsEnabledForGetRequests`） |
+| | `AlwaysRecordOnFailure` = `true` | 异常或被拒时忽略上面的过滤必记 |
+| | `IgnoredUrlPrefixes`（待办） | 按 URL 前缀整条排除（ABP `IgnoredUrls`） |
+| | `IgnoredEntityTypeNames` / `EntityHistorySelectors`（待办） | 哪些实体参与变更审计 |
+| 请求参数 | `CaptureRequestParameters` = `true` | 记 action/service/method/参数 JSON；`[DisableSparkAuditing]` 标注的参数**保留名、值置 null** |
+| | `MaxValueLength` = `256` ✓ | 单个值超长按 §11.1.1 规则截断并附 SHA-256 短摘要 |
+| | `SensitiveParameterNames`（待办，与属性名共用脱敏器） | 额外敏感名，子串、大小写不敏感 |
+| 响应内容 | `CaptureResponses` = **`false`** | 默认不记响应体 |
+| | `MaxResponseLength` = `4096` | 超出截断+摘要 |
+| | `ResponseContentTypes` = `["application/json"]` | 只记 JSON，二进制/流不入库 |
+| | `IgnoredResponsePathPrefixes` = `["/api/auth"]` | 登录/刷新/登出永久排除，防止 refresh token 落审计库 |
+| 错误明细 | `IncludeExceptionType` = `true` | 异常类型名 |
+| | `IncludeExceptionMessage` = `true` | 消息文本（经脱敏与 `MaxExceptionMessageLength` 截断） |
+| | `IncludeExceptionStackTrace` = **`false`** | 栈默认不入库：栈里可能带路径、参数值与内部类型名 |
+| | `IncludeExceptionData` = `false` | 异常 `Data` 字典，开启前必须逐键过脱敏 |
+| 失败策略 | `HideFailures` = **`false`** | 审计写失败默认抛出（ABP `HideErrors` 默认 `true`，这里相反，理由见 §11.1.1 第 2 条） |
+| 归属 | `MachineName` ✓ | 记录来源机器 |
+
+记录形状随之固定为四类行（一张根表 + 三张子表），非 HTTP 入口（作业、消息消费）也走同一形状，只是没有请求/响应两段：
+
+- 根 `SparkAuditLog`：application、actor、tenant、action、result、时间/耗时、correlation、client IP、User-Agent、HTTP method/URL/status、错误摘要。
+- `SparkAuditLogAction`：service、method、参数 JSON、耗时——**请求参数落在这里**，一个请求多条。
+- `SparkAuditLogChange`：实体类型全名、实体键、change type、属性名、原值、新值——值全部过脱敏器。
+- `SparkAuditLogError`：序号、异常类型、消息、栈（按开关）、来源 action——**错误明细落在这里**，一个请求多条。
+
+响应体作为根表的一个列（`ResponseBody` + `ResponseCaptured` 标记），不再单开表：一个请求只有一份响应。
 
 ### 11.2 Setting
 
