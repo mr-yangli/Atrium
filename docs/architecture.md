@@ -1,4 +1,4 @@
-# Atrium 模块化单体框架架构设计
+| `AlwaysRecordOnFailure` = `true` | 异常或被拒时仍记录，即绕过"安全方法不记"这条过滤；`IgnoredUrlPrefixes` 与端点上的 `[DisableAtriumAuditing]` 仍然优先（它们表达"这个端点不许记"） |# Atrium 模块化单体框架架构设计
 
 > 状态：架构持续演进；当前已实现 `Atrium.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Atrium.AspNetCore` 统一 HTTP envelope/全局异常处理、编译期动态 API endpoint 生成及其验证管线、可选 endpoint JSON 载荷加解密、模块化 OpenAPI/Scalar 集成、当前用户抽象、多租户解析与隔离、缓存抽象、权限策略/资源授权与显式执行主体、`Atrium.Identity` 的用户/角色/权限授予/refresh token 数据与服务（PBKDF2-SHA256 可升级散列、锁定与禁用、单次轮换与重放撤销）、`Atrium.Authentication.Jwt` 的签发/Bearer 校验/登录刷新登出端点、QuickSql 上的显式工作单元/事务边界、与 UoW 同事务提交的 QuickSql 幂等存储、受控跨租户数据 scope，以及 QuickRedis 共享缓存 provider（跨实例权限失效）。其余能力仍待实现。
 > 项目名称：Atrium；框架模块、程序集和 NuGet 包统一使用 `Atrium.*` 前缀。
@@ -776,24 +776,30 @@ QuickJob 当前默认 `InMemoryJobStore`，它不提供进程重启后的状态�
 3. 审计行**与业务写同一个事务**提交（ABP 用独立 UoW 保存审计）。因此回滚时审计也不留，不会记录一个没真正发生的变更；需要记录"被拒绝/失败"的操作时显式 `SubmitAsync(denied|failure, ...)`。
 4. **实体变更默认全采集**（ABP 默认一条都不记，必须显式 `AddAllEntities()`）。前提是我们有强制脱敏器与长度上限，不会把凭证原文写进审计表；真要省空间就用 `IgnoredEntityTypeNames` / `EntityHistorySelectors` 收窄，而不是默认关闭。
 
-扩展点：`IAtriumAuditLogContributor.PreContribute/PostContribute`（对齐 ABP 的 `AuditLogContributor`），以及 `IAtriumAuditStore` 替换落库实现。请求侧的 URL/method/status/耗时/响应体采集由 `Atrium.AuditLogging` 自带的 ASP.NET Core 中间件 `UseAtriumAuditLogging()` 负责，放在 `UseAtriumTenantResolution()` 之后，这样 actor 与 tenant 已可信。
+落库入口就是 `AtriumAuditLogWriter`：它同时实现 `IAtriumAuditLogWriter` 与 `IAtriumEntityChangeSink`，并把自己登记为 UoW 参与者，所以"换一种落库方式"= 换这个 scoped 注册，不再单开 `IAtriumAuditStore`（多一层接口只把 ORM 依赖挪个地方，测试面反而变大）。`IAtriumAuditLogContributor.PreContribute/PostContribute`（对齐 ABP 的 `AuditLogContributor`）留作后续扩展点，当前没有第二个实现需求，不预先建接口。
+
+请求侧采集（URL/method/status/耗时/参数/响应体）由 **`Atrium.AspNetCore`** 的中间件 `UseAtriumAuditLogging()` 负责，放在 `UseAtriumTenantResolution()` 之后，这样 actor 与 tenant 已可信。**有意偏离原稿**：中间件不放在 `Atrium.AuditLogging` 里，因为那会让一个数据模块带上 `Microsoft.AspNetCore.App` 框架引用，作业/消息宿主仅仅引用审计模块就被迫依赖 ASP.NET 共享框架。审计模块保持 provider 中立，Web 侧装配由 `Atrium.AspNetCore` 负责，方向与 §2"可选能力由宿主决定"一致。
+
+一个请求一行、且行与数据同事务，靠"延迟根行"实现：中间件先 `BeginRequest()` 占住 entry id，UoW 参与者提交时把根行与变更行一起写进同一事务；请求结束时 `CompleteRequestAsync()` 用 `UPDATE` 补上只有跑完才知道的字段（status、耗时、响应体、失败摘要），并追加错误行。因此：回滚后不留变更行（根行也随之消失），只写过数据的 GET 也会被记下来（`HasWrittenRows` 时必补全），而异常逃出管线时状态按 500 记（除非已有处理器写过 4xx/5xx）。响应体默认不采集，采集时先按 JSON 解析再走同一脱敏器，非 JSON 或超过上限的响应只计数不落原文。
+
+correlation id 由 `Atrium.Security` 的 `IAtriumCorrelationIdProvider` 统一供给：存在 `Activity.Current` 时复用 W3C trace id，否则生成一个 GUID 并沿异步流程流动（同一次操作里日志、审计、事件用的是同一个值）；`UseAtriumAuditLogging()` 会采纳请求头 `X-Correlation-Id` 覆盖它，审计根行按 `CorrelationId` 建索引。这样审计表不依赖诊断日志是否开启，也能与 trace 对齐。
 
 #### 11.1.2 审计配置面（实现照此命名，不再另起一套）
 
-`AtriumAuditLoggingOptions` 是唯一配置入口，分组如下。**已实现**的字段标 ✓，22:00 要补的标待办：
+`AtriumAuditLoggingOptions` 是唯一配置入口，分组如下（全部已实现）：
 
 | 分组 | 选项（默认值） | 含义 |
 | --- | --- | --- |
-| 总开关 | `IsEnabled` = `true` ✓ | 关掉后完全不采集、不写库 |
+| 总开关 | `IsEnabled` = `true` | 关掉后完全不采集、不写库 |
 | | `ApplicationName` = 入口程序集名 | 多应用共库时区分来源 |
 | | `IsEnabledForAnonymousUsers` = `true` | 只留已认证主体时置 false |
 | 采集范围 | `IsEnabledForSafeRequests` = `false` | GET/HEAD/QUERY 默认不记（对齐 ABP `IsEnabledForGetRequests`） |
-| | `AlwaysRecordOnFailure` = `true` | 异常或被拒时忽略上面的过滤必记 |
-| | `IgnoredUrlPrefixes`（待办） | 按 URL 前缀整条排除（ABP `IgnoredUrls`） |
-| | `IgnoredEntityTypeNames` / `EntityHistorySelectors`（待办） | 哪些实体参与变更审计 |
+| | `AlwaysRecordOnFailure` = `true` | 异常或被拒时仍记录，即绕过"安全方法不记"这条过滤；`IgnoredUrlPrefixes` 与端点上的 `[DisableAtriumAuditing]` 仍然优先（它们表达"这个端点不许记"） |
+| | `IgnoredUrlPrefixes` | 按 URL 前缀整条排除（ABP `IgnoredUrls`） |
+| | `IgnoredEntityTypeNames` / `EntityHistorySelectors` | 哪些实体参与变更审计；选择器一旦存在就单独决定 |
 | 请求参数 | `CaptureRequestParameters` = `true` | 记 action/service/method/参数 JSON；`[DisableAtriumAuditing]` 标注的参数**保留名、值置 null** |
-| | `MaxValueLength` = `256` ✓ | 单个值超长按 §11.1.1 规则截断并附 SHA-256 短摘要 |
-| | `SensitiveParameterNames`（待办，与属性名共用脱敏器） | 额外敏感名，子串、大小写不敏感 |
+| | `MaxValueLength` = `256` | 单个值超长按 §11.1.1 规则截断并附 SHA-256 短摘要 |
+| | `SensitiveParameterNames`（与属性名共用脱敏器） | 额外敏感名，子串、大小写不敏感 |
 | 响应内容 | `CaptureResponses` = **`false`** | 默认不记响应体 |
 | | `MaxResponseLength` = `4096` | 超出截断+摘要 |
 | | `ResponseContentTypes` = `["application/json"]` | 只记 JSON，二进制/流不入库 |
@@ -803,7 +809,7 @@ QuickJob 当前默认 `InMemoryJobStore`，它不提供进程重启后的状态�
 | | `IncludeExceptionStackTrace` = **`false`** | 栈默认不入库：栈里可能带路径、参数值与内部类型名 |
 | | `IncludeExceptionData` = `false` | 异常 `Data` 字典，开启前必须逐键过脱敏 |
 | 失败策略 | `HideFailures` = **`false`** | 审计写失败默认抛出（ABP `HideErrors` 默认 `true`，这里相反，理由见 §11.1.1 第 2 条） |
-| 归属 | `MachineName` ✓ | 记录来源机器 |
+| 归属 | `MachineName` | 记录来源机器 |
 
 记录形状随之固定为四类行（一张根表 + 三张子表），非 HTTP 入口（作业、消息消费）也走同一形状，只是没有请求/响应两段：
 

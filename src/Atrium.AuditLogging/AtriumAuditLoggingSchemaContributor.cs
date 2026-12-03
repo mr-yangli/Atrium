@@ -10,6 +10,8 @@ public sealed class AtriumAuditLoggingSchemaContributor : IQuickSqlSchemaContrib
     public void RegisterEntities(QuickSqlOrm orm)
     {
         orm.Schemas.Contract<AtriumAuditLogRecord>();
+        orm.Schemas.Contract<AtriumAuditLogActionRecord>();
         orm.Schemas.Contract<AtriumAuditLogChangeRecord>();
+        orm.Schemas.Contract<AtriumAuditLogErrorRecord>();
     }
 }

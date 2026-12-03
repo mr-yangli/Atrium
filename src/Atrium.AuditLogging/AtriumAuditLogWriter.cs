@@ -1,4 +1,5 @@
-using System.Diagnostics;
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using QuickSql;
 using Atrium.Data;
@@ -18,13 +19,38 @@ public sealed class AtriumAuditLogWriter(
     IAtriumUnitOfWorkManager? unitOfWorkManager,
     ICurrentUser currentUser,
     ICurrentTenant currentTenant,
-    TimeProvider clock) : IAtriumAuditLogWriter, IAtriumEntityChangeSink
+    TimeProvider clock,
+    IAtriumCorrelationIdProvider correlation,
+    ILogger<AtriumAuditLogWriter>? logger) : IAtriumAuditLogWriter, IAtriumEntityChangeSink
 {
+    const int MaxErrors = 5;
     readonly List<AtriumEntityChangeSet> _changes = [];
+    readonly List<AtriumAuditActionInfo> _actions = [];
+    readonly List<Exception> _errors = [];
     string? _action;
+    string? _responseBody;
+    string? _responseContentType;
+    AtriumAuditRequestInfo? _request;
     long? _entryId;
     DateTime _startedAt;
+    int _lastErrorOrdinal;
     bool _enlisted;
+    bool _requestContext;
+    bool _rootWritten;
+
+    /// <inheritdoc />
+    public void BeginRequest(AtriumAuditRequestInfo request)
+    {
+        if (!options.Value.IsEnabled)
+        {
+            return;
+        }
+
+        _request = request;
+        _requestContext = true;
+        _action ??= request.Method;
+        EnsureStarted();
+    }
 
     /// <inheritdoc />
     public void SetAction(string action)
@@ -35,13 +61,48 @@ public sealed class AtriumAuditLogWriter(
     }
 
     /// <inheritdoc />
-    public void Record(AtriumEntityChangeSet changeSet)
+    public void AddAction(AtriumAuditActionInfo action)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(action.MethodName);
         if (!options.Value.IsEnabled)
         {
             return;
         }
 
+        _actions.Add(action);
+        EnsureEnlisted();
+        EnsureStarted();
+    }
+
+    /// <inheritdoc />
+    public void SetResponse(string? body, string? contentType)
+    {
+        _responseBody = body;
+        _responseContentType = contentType;
+    }
+
+    /// <inheritdoc />
+    public void AddError(Exception exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        if (!options.Value.IsEnabled || _errors.Count >= MaxErrors)
+        {
+            return;
+        }
+
+        _errors.Add(exception);
+        EnsureEnlisted();
+        EnsureStarted();
+    }
+
+    /// <inheritdoc />
+    public void Record(AtriumEntityChangeSet changeSet)
+    {
+        var settings = options.Value;
+        if (!settings.IsEnabled || !settings.IsEntityHistoryEnabled(changeSet.EntityType))
+        {
+            return;
+        }
 
         // A context can save without the application naming an action; the entity type then describes it.
         _action ??= $"entity:{changeSet.EntityTypeName}";
@@ -51,47 +112,22 @@ public sealed class AtriumAuditLogWriter(
     }
 
     /// <inheritdoc />
-    public async ValueTask SubmitAsync(
+    public bool HasWrittenRows => _rootWritten;
+
+    /// <inheritdoc />
+    public ValueTask SubmitAsync(
         string result = AtriumAuditResult.Success,
         string? failureMessage = null,
         CancellationToken cancellationToken = default)
-    {
-        if (!options.Value.IsEnabled || (_action is null && _changes.Count == 0))
-        {
-            return;
-        }
+        => WriteAsync(result, statusCode: null, failureMessage, terminal: true, cancellationToken);
 
-        cancellationToken.ThrowIfCancellationRequested();
-        EnsureStarted();
-
-        var now = clock.GetUtcNow().UtcDateTime;
-        var entryId = _entryId!.Value;
-        var entry = new AtriumAuditLogRecord
-        {
-            Id = entryId,
-            TenantId = currentTenant.Id,
-            ActorId = currentUser.IsAuthenticated ? currentUser.Id : null,
-            ActorName = currentUser.UserName,
-            Action = _action!,
-            Result = result,
-            CorrelationId = Activity.Current?.TraceId.ToHexString(),
-            ExecutionTime = _startedAt,
-            DurationMilliseconds = (int)Math.Max(0, (now - _startedAt).TotalMilliseconds),
-            FailureMessage = Truncate(failureMessage, 512),
-            MachineName = options.Value.MachineName ?? Environment.MachineName,
-        };
-
-        await orm.Insert(entry).ExecuteAffrowsAsync(cancellationToken).ConfigureAwait(false);
-
-        foreach (var changeSet in _changes)
-        {
-            await WriteChangesAsync(entry, changeSet, cancellationToken).ConfigureAwait(false);
-        }
-
-        _changes.Clear();
-        _action = null;
-        _entryId = null;
-    }
+    /// <inheritdoc />
+    public ValueTask CompleteRequestAsync(
+        string result,
+        int? statusCode = null,
+        string? failureMessage = null,
+        CancellationToken cancellationToken = default)
+        => WriteAsync(result, statusCode, failureMessage, terminal: true, cancellationToken);
 
     /// <inheritdoc />
     public ValueTask FlushAsync(CancellationToken cancellationToken)
@@ -108,58 +144,285 @@ public sealed class AtriumAuditLogWriter(
     /// <inheritdoc />
     ValueTask IAtriumUnitOfWorkParticipant.SaveChangesAsync(CancellationToken cancellationToken)
         // The unit of work saves participants before committing, so audit rows share the transaction.
-        => SubmitAsync(AtriumAuditResult.Success, null, cancellationToken);
+        => WriteAsync(AtriumAuditResult.Success, statusCode: null, null, terminal: !_requestContext, cancellationToken);
 
     /// <inheritdoc />
     ValueTask IAtriumUnitOfWorkParticipant.RollbackAsync(CancellationToken cancellationToken)
     {
-        // Pending rows were never committed, and the tracker discards them with the transaction.
+        // Child rows were never committed. In a request context the entry id survives, because the request
+        // itself did happen and is recorded as a failure by the middleware.
         _changes.Clear();
-        _action = null;
-        _entryId = null;
+        _actions.Clear();
+        _rootWritten = false;
+        if (!_requestContext)
+        {
+            _errors.Clear();
+            _action = null;
+            _request = null;
+            _responseBody = null;
+            _responseContentType = null;
+            _entryId = null;
+        }
+
         return ValueTask.CompletedTask;
     }
 
-    async ValueTask WriteChangesAsync(
-        AtriumAuditLogRecord entry,
-        AtriumEntityChangeSet changeSet,
+    async ValueTask WriteAsync(
+        string result,
+        int? statusCode,
+        string? failureMessage,
+        bool terminal,
         CancellationToken cancellationToken)
     {
-        if (changeSet.Changes.Count == 0)
+        var settings = options.Value;
+        if (!settings.IsEnabled)
         {
-            await orm.Insert(NewChange(entry, changeSet, propertyName: null, value: null))
-                .ExecuteAffrowsAsync(cancellationToken)
-                .ConfigureAwait(false);
             return;
         }
 
-        foreach (var change in changeSet.Changes)
+        if (result == AtriumAuditResult.Success
+            && !settings.IsEnabledForAnonymousUsers
+            && !currentUser.IsAuthenticated)
         {
-            await orm.Insert(NewChange(
-                    entry,
-                    changeSet,
-                    change.PropertyName,
-                    redactor.Describe(change.NewValue, change.PropertyName)))
+            if (terminal)
+            {
+                Reset();
+            }
+
+            return;
+        }
+
+        if (!terminal && _entryId is null)
+        {
+            return;
+        }
+
+        if (terminal && !_requestContext && _action is null && _changes.Count == 0 && _errors.Count == 0)
+        {
+            // Nothing was named and nothing changed, so there is no operation to record.
+            return;
+        }
+
+
+        cancellationToken.ThrowIfCancellationRequested();
+        EnsureStarted();
+
+        try
+        {
+            await WriteRowsAsync(result, statusCode, failureMessage, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (settings.HideFailures)
+        {
+            // Documented deviation from ABP: capture failures surface by default, because an operation
+            // whose audit row silently vanished is exactly what a compliance review is looking for.
+            logger?.LogError(exception, "Atrium audit write failed for action {Action}.", _action);
+        }
+
+        if (terminal)
+        {
+            Reset();
+        }
+    }
+
+    async ValueTask WriteRowsAsync(
+        string result,
+        int? statusCode,
+        string? failureMessage,
+        CancellationToken cancellationToken)
+    {
+        var settings = options.Value;
+        var entry = BuildEntry(settings, result, statusCode, failureMessage);
+
+        if (_rootWritten)
+        {
+            // The row already committed with the data it describes; only the late request fields move.
+            await orm.Update<AtriumAuditLogRecord>()
+                .Set(record => record.Result, entry.Result)
+                .Set(record => record.FailureMessage, entry.FailureMessage)
+                .Set(record => record.DurationMilliseconds, entry.DurationMilliseconds)
+                .Set(record => record.HttpStatusCode, entry.HttpStatusCode)
+                .Set(record => record.ResponseBody, entry.ResponseBody)
+                .Set(record => record.ResponseCaptured, entry.ResponseCaptured)
+                .Where(record => record.Id == entry.Id)
                 .ExecuteAffrowsAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
+        else
+        {
+            await orm.Insert(entry).ExecuteAffrowsAsync(cancellationToken).ConfigureAwait(false);
+            _rootWritten = true;
+        }
+
+        await WriteChangesAsync(entry, cancellationToken).ConfigureAwait(false);
+        await WriteActionsAsync(entry, cancellationToken).ConfigureAwait(false);
+        await WriteErrorsAsync(entry, cancellationToken).ConfigureAwait(false);
+    }
+
+    AtriumAuditLogRecord BuildEntry(
+        AtriumAuditLoggingOptions settings,
+        string result,
+        int? statusCode,
+        string? failureMessage)
+    {
+        var now = clock.GetUtcNow().UtcDateTime;
+        var entry = new AtriumAuditLogRecord
+        {
+            Id = _entryId!.Value,
+            TenantId = currentTenant.Id,
+            Application = Truncate(settings.ResolveApplicationName(), 64),
+            ActorId = currentUser.IsAuthenticated ? currentUser.Id : null,
+            ActorName = Truncate(currentUser.UserName, 64),
+            Action = _action ?? "unspecified",
+            Result = result,
+            CorrelationId = Truncate(correlation.CorrelationId, 64),
+            ExecutionTime = _startedAt,
+            DurationMilliseconds = (int)Math.Max(0, (now - _startedAt).TotalMilliseconds),
+            FailureMessage = Truncate(redactor.SummarizeText(failureMessage, settings.MaxExceptionMessageLength), 512),
+            MachineName = Truncate(settings.MachineName ?? Environment.MachineName, 128),
+            HttpMethod = _request?.Method,
+            Url = Truncate(_request?.Url, 1024),
+            HttpStatusCode = statusCode ?? _request?.StatusCode,
+            ClientIpAddress = Truncate(_request?.ClientIpAddress, 64),
+            BrowserUserAgent = Truncate(_request?.BrowserUserAgent, 512),
+        };
+
+        (entry.ResponseBody, entry.ResponseCaptured) = DescribeResponse(settings, entry);
+        return entry;
+    }
+
+    (string? Body, bool Captured) DescribeResponse(AtriumAuditLoggingOptions settings, AtriumAuditLogRecord entry)
+    {
+        if (_responseBody is null
+            || !settings.CaptureResponses
+            || settings.IsResponseIgnored(entry.Url)
+            || !settings.CapturesResponseFor(_responseContentType))
+        {
+            return (null, false);
+        }
+
+        // A JSON body is walked so its own credential-shaped members are masked; anything else is capped as text.
+        var trimmed = _responseBody.AsSpan().TrimStart();
+        if (trimmed.Length == 0 || (trimmed[0] != '{' && trimmed[0] != '['))
+        {
+            return (Truncate(redactor.SummarizeText(_responseBody, settings.MaxResponseLength), 5120), true);
+        }
+
+        using var document = JsonDocument.Parse(
+            _responseBody,
+            new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+        return (Truncate(redactor.ToJson(document.RootElement, settings.MaxResponseLength), 5120), true);
+    }
+
+    async ValueTask WriteChangesAsync(AtriumAuditLogRecord entry, CancellationToken cancellationToken)
+    {
+        foreach (var changeSet in _changes)
+        {
+            if (changeSet.Changes.Count == 0)
+            {
+                await orm.Insert(NewChange(entry, changeSet, propertyName: null, original: null, updated: null))
+                    .ExecuteAffrowsAsync(cancellationToken)
+                    .ConfigureAwait(false);
+                continue;
+            }
+
+            foreach (var change in changeSet.Changes)
+            {
+                await orm.Insert(NewChange(
+                        entry,
+                        changeSet,
+                        change.PropertyName,
+                        redactor.Describe(change.OldValue, change.PropertyName),
+                        redactor.Describe(change.NewValue, change.PropertyName)))
+                    .ExecuteAffrowsAsync(cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        _changes.Clear();
     }
 
     AtriumAuditLogChangeRecord NewChange(
         AtriumAuditLogRecord entry,
         AtriumEntityChangeSet changeSet,
         string? propertyName,
-        string? value) => new()
+        string? original,
+        string? updated) => new()
     {
         Id = ids.NextId(),
         TenantId = entry.TenantId,
         AuditLogId = entry.Id,
-        EntityType = changeSet.EntityTypeName,
-        EntityKey = changeSet.EntityKey,
+        EntityType = Truncate(changeSet.EntityTypeName, 128)!,
+        EntityKey = Truncate(changeSet.EntityKey, 128),
         ChangeType = changeSet.Operation,
-        PropertyName = propertyName,
-        NewValue = value,
+        PropertyName = Truncate(propertyName, 128),
+        OriginalValue = Truncate(original, 1024),
+        NewValue = Truncate(updated, 1024),
     };
+
+    async ValueTask WriteActionsAsync(AtriumAuditLogRecord entry, CancellationToken cancellationToken)
+    {
+        var settings = options.Value;
+        foreach (var action in _actions)
+        {
+            await orm.Insert(new AtriumAuditLogActionRecord
+            {
+                Id = ids.NextId(),
+                TenantId = entry.TenantId,
+                AuditLogId = entry.Id,
+                ServiceName = Truncate(action.ServiceName, 256),
+                MethodName = Truncate(action.MethodName, 128),
+                ParametersJson = settings.CaptureRequestParameters
+                    ? Truncate(redactor.ToJson(action.Parameters, 4096), 4096)
+                    : null,
+                ExecutionTime = clock.GetUtcNow().UtcDateTime,
+                DurationMilliseconds = action.DurationMilliseconds,
+            }).ExecuteAffrowsAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        _actions.Clear();
+    }
+
+    async ValueTask WriteErrorsAsync(AtriumAuditLogRecord entry, CancellationToken cancellationToken)
+    {
+        var settings = options.Value;
+        var ordinal = _lastErrorOrdinal;
+        foreach (var exception in Flatten(_errors))
+        {
+            await orm.Insert(new AtriumAuditLogErrorRecord
+            {
+                Id = ids.NextId(),
+                TenantId = entry.TenantId,
+                AuditLogId = entry.Id,
+                Ordinal = ++ordinal,
+                ExceptionType = settings.IncludeExceptionType ? Truncate(exception.GetType().FullName, 256) : null,
+                Message = settings.IncludeExceptionMessage
+                    ? Truncate(redactor.SummarizeText(exception.Message, settings.MaxExceptionMessageLength), 1024)
+                    : null,
+                StackTrace = settings.IncludeExceptionStackTrace
+                    ? Truncate(redactor.SummarizeText(exception.StackTrace, 4096), 4096)
+                    : null,
+                Data = settings.IncludeExceptionData && exception.Data.Count > 0
+                    ? Truncate(redactor.ToJson(exception.Data, 2048), 2048)
+                    : null,
+            }).ExecuteAffrowsAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        _lastErrorOrdinal = ordinal;
+        _errors.Clear();
+    }
+
+    static IEnumerable<Exception> Flatten(IEnumerable<Exception> errors)
+    {
+        var seen = 0;
+        foreach (var error in errors)
+        {
+            for (var exception = error; exception is not null && seen < MaxErrors; exception = exception.InnerException)
+            {
+                seen++;
+                yield return exception;
+            }
+        }
+    }
 
     void EnsureEnlisted()
     {
@@ -188,6 +451,21 @@ public sealed class AtriumAuditLogWriter(
         _entryId = ids.NextId();
         _startedAt = clock.GetUtcNow().UtcDateTime;
         return _entryId.Value;
+    }
+
+    void Reset()
+    {
+        _changes.Clear();
+        _actions.Clear();
+        _errors.Clear();
+        _action = null;
+        _request = null;
+        _responseBody = null;
+        _responseContentType = null;
+        _entryId = null;
+        _requestContext = false;
+        _rootWritten = false;
+        _lastErrorOrdinal = 0;
     }
 
     static string? Truncate(string? value, int maximum)

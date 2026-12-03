@@ -34,7 +34,11 @@ public sealed class AtriumAuditLogChangeRecord : ITenantEntity
     [StringLength(128)]
     public string? PropertyName { get; set; }
 
-    /// <summary>Redacted new value. Old values are not stored, because the audit table must not become a copy of the data it describes.</summary>
+    /// <summary>Value the store held, redacted; null for a new row or when only the key was recorded.</summary>
+    [StringLength(1024)]
+    public string? OriginalValue { get; set; }
+
+    /// <summary>Redacted new value. Both sides are stored so a reviewer can see what changed, not just what it became.</summary>
     [StringLength(1024)]
     public string? NewValue { get; set; }
 }

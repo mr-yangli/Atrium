@@ -12,4 +12,12 @@ public interface IAtriumAuditValueRedactor
 {
     /// <summary>Describes one value for storage.</summary>
     string? Describe(object? value, string propertyName);
+
+    /// <summary>
+    /// Serializes a parameter bag or object graph into redacted JSON, capped so it fits one column.
+    /// </summary>
+    string? ToJson(object? value, int? maxLength = null);
+
+    /// <summary>Summarizes a raw text blob, such as a response body, with the truncation and digest rule.</summary>
+    string? SummarizeText(string? value, int maxLength);
 }

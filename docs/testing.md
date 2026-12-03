@@ -31,6 +31,14 @@ dotnet build Atrium.slnx -c Release && ./tests/Atrium.Core.Tests/bin/Release/net
 本机 Redis 需要以 `--save ""` 启动：Windows 版在内存吃紧时 BGSAVE 失败会让服务进入 `-MISCONF` 拒写状态，
 表现为缓存用例莫名报错而不是靶的问题。
 
+## 过滤器要写全名
+
+`-class` / `-method` 匹配的是**完整类型名**：`-class AtriumAuditLoggingTests` 不会命中任何用例，运行器只打印
+`Starting:` 后以 `Total: 0` 结束，看起来像挂死。正确写法是 `-class Atrium.Core.Tests.AtriumAuditLoggingTests`，
+`-method` 还要带方法名。真挂死与"没匹配到"用 CPU 区分：卡住的进程若持续吃 CPU 是自旋，`CPU` 增量为 0 且线程
+数不变是阻塞（用 `Get-Process` 两次采样即可判断，再决定要不要上 `dotnet-stack`）。
+
+
 ## 分析器口径
 
 `tests/Directory.Build.props` 关掉 `xUnit1051`（要求每个可接受 CancellationToken 的调用都显式传

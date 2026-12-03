@@ -14,6 +14,7 @@ public sealed class AtriumSecurityModule : AtriumModule
     public override void ConfigureServices(AtriumModuleContext context)
     {
         context.Services.TryAddSingleton<IAtriumExecutionContext, AtriumExecutionContext>();
+        context.Services.TryAddSingleton<IAtriumCorrelationIdProvider, AtriumCorrelationIdProvider>();
         context.Services.TryAddScoped<ICurrentUser, AmbientCurrentUser>();
     }
 }

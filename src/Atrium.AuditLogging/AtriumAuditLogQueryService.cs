@@ -47,7 +47,9 @@ public sealed class AtriumAuditLogQueryService(
         }
 
         return await query
+            // ExecutionTime alone ties within a burst of writes, which can drop or repeat a row across pages.
             .OrderByDescending(static record => record.ExecutionTime)
+            .ThenByDescending(static record => record.Id)
             .Skip(filter.Skip)
             .Take(filter.Take)
             .ToListAsync(cancellationToken)
@@ -61,6 +63,32 @@ public sealed class AtriumAuditLogQueryService(
         cancellationToken.ThrowIfCancellationRequested();
         return await orm.Select<AtriumAuditLogChangeRecord>()
             .Where(record => record.AuditLogId == auditLogId)
+            // Insertion order is the property order of the save, and Id is monotonic within a writer.
+            .OrderBy(static record => record.Id)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async ValueTask<IReadOnlyList<AtriumAuditLogActionRecord>> GetActionsAsync(
+        long auditLogId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return await orm.Select<AtriumAuditLogActionRecord>()
+            .Where(record => record.AuditLogId == auditLogId)
+            .OrderBy(static record => record.Id)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    public async ValueTask<IReadOnlyList<AtriumAuditLogErrorRecord>> GetErrorsAsync(
+        long auditLogId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return await orm.Select<AtriumAuditLogErrorRecord>()
+            .Where(record => record.AuditLogId == auditLogId)
+            .OrderBy(static record => record.Ordinal)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
     }

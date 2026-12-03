@@ -22,6 +22,7 @@
     <ProjectReference Include="..\..\src\Atrium.AspNetCore\Atrium.AspNetCore.csproj" />
     <ProjectReference Include="..\..\src\Atrium.AspNetCore.Crypto\Atrium.AspNetCore.Crypto.csproj" />
     <ProjectReference Include="..\..\src\Atrium.AspNetCore.Scalar\Atrium.AspNetCore.Scalar.csproj" />
+    <ProjectReference Include="..\..\src\Atrium.AuditLogging\Atrium.AuditLogging.csproj" />
     <ProjectReference Include="..\..\src\Atrium.Security\Atrium.Security.csproj" />
     <ProjectReference Include="..\..\src\Atrium.MultiTenancy.Abstractions\Atrium.MultiTenancy.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Atrium.MultiTenancy\Atrium.MultiTenancy.csproj" />
