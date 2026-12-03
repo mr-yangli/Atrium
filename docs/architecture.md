@@ -29,7 +29,8 @@
 | 运行时 | 直接面向 .NET 11；使用当前 SDK 支持的最新 C# / BCL 特性，默认启用 `runtime-async=on`；其他预览/运行时特性需先验证兼容性与收益 |
 | ORM | QuickSql；实体 ID 使用 QuickId |
 | 后台作业 | QuickJob 用于 cron、interval、scheduled、on-demand 作业 |
-| 缓存/协调 | QuickRedis 可选接入；不作为持久化队列或 SQL 事务替代品 |
+| 缓存/协调 | `Spark.Caching` 只出契约、不注册任何实现；provider 由运行项目决定（默认集成 `Spark.Caching.QuickRedis`）。缺 provider 且图中有消费者时启动期抛错，绝不静默退化为节点本地缓存。缓存不作为持久化队列或 SQL 事务替代品 |
+| 依赖注入注册 | 符合命名/接口约定的实现（仓储、领域事件 handler、各类 contributor、模块类）在**启动期按约定扫描自动注册**，扫描根由宿主给出；AOT profile 走源生成清单，两条路径产出等价描述符 |
 | 认证 | 自定义用户/角色/权限模型 + JWT Bearer；不依赖 Identity |
 | 租户 | 混合策略：共享数据库与每租户独立数据库按租户配置 |
 | 消息队列 | 本地有界内存队列 + RabbitMQ 持久化生产实现 |
@@ -96,7 +97,7 @@ RabbitMQ、身份模块、对象存储 provider、框架本身都应作为**新�
 
 ### 3.2 模块生命周期
 
-每个模块声明唯一标识、版本、依赖、配置选项和注册入口。Host 收集模块后按依赖图拓扑排序，并用稳定顺序处理同层模块。源生成器优先在编译期生成模块清单；反射扫描只作为受限的开发期兼容方案。
+每个模块声明唯一标识、版本、依赖、配置选项和注册入口。Host 收集模块后按依赖图拓扑排序，并用稳定顺序处理同层模块。模块清单与符合约定的服务实现由框架在启动期按约定注册（见 §3.4），不在宿主里手写一串 `AddScoped`；AOT profile 下同一批描述符由源生成器产出。
 
 生命周期参考 ABP 的模块配置/应用初始化阶段，并针对本框架收敛为：
 
@@ -115,6 +116,29 @@ RabbitMQ、身份模块、对象存储 provider、框架本身都应作为**新�
 1. **现代语法与高性能**：以 .NET 11 为目标，使用当前 SDK 支持的最新 C# 语法和 BCL 能力；框架默认启用 `runtime-async=on`。设计时优先异步 I/O、取消令牌、源代码生成、低分配和有界并发，避免阻塞式异步、热路径反射及无界队列。`ValueTask` 等增加 API 复杂度的优化只在适用且经验证时采用。
 2. **按功能审查后提交**：每项功能完成后先检查实现、边界条件、异常与取消语义、线程/资源生命周期和相关测试；运行适用的格式、构建与测试检查。发现问题必须修正并复查，确认无遗留问题后再为该功能创建提交；不把未经审查或验证失败的实现作为完成提交。
 3. **完善且有目的的注释**：公开 API、模块扩展点和不直观的约束应提供清晰的 XML 文档或代码注释；复杂流程说明原因、顺序、不变量及安全/性能取舍。注释与实现保持同步，不重复描述一眼可见的代码行为。
+
+### 3.4 约定注册与扫描
+
+凡是能由命名或接口约定推断出关系的类型，一律框架自动注册，宿主和模块作者不手写 `AddScoped` /
+`TryAddEnumerable`：漏一行就是"看起来配好了、运行时没有服务"。约定覆盖：
+
+- 模块类（`SparkModule` 派生）与 `[DependsOn]` 图。
+- 仓储：接口 `IOrderRepository` → 实现 `OrderRepository`（按接口名去 `I` 前缀匹配）；聚合根通用仓储一次性注册开放泛型。
+- 领域事件 handler（`ISparkDomainEventHandler<TEvent>`）、权限定义 provider、授权值 provider、资源规则 evaluator、
+  租户解析 contributor、种子 contributor、schema contributor、审计 contributor 等 `IEnumerable<TContract>` 消费的实现集合。
+- 模块自己的 typed `DbContext`（默认 Scoped）。
+
+规则与边界：
+
+1. **扫描根由宿主决定**：从根模块所在程序集出发，沿其引用闭包传递展开；不扫 `AppDomain` 全量（会命中无关 DLL、启动更慢、
+   且 AOT 下拿不全）。插件场景由宿主显式追加程序集，或整体覆盖扫描集。
+2. 只在**组合期跑一次**，运行期零反射；结果写启动诊断（谁被注册成什么生命周期），便于发现意外命中。
+3. 幂等 + 查重：同一实现重复命中不叠加注册；同一契约出现两个候选实现（歧义）时启动期抛，而不是靠注册顺序赌一把。
+4. 生命周期由约定默认（仓储/上下文 Scoped，无状态 provider Singleton），需要例外用显式特性标注（如
+   `[SparkExposeServices]` / `[SparkUnitOfWorkLifetime]`）而不是退回手写。
+5. 显式注册永远优先：宿主自己 `AddScoped` 过的服务，扫描不再覆盖——自动注册是默认值，不是强制。
+6. **AOT/裁剪 profile 不用反射扫描**：由 `Spark.Generators` 在编译期产出等价的显式服务描述符，两条路径必须给出同一份注册结果，
+   否则 AOT 冒烟测试直接红（见 §12.2）。
 
 ## 4. 建议的解决方案与模块边界
 
@@ -212,7 +236,7 @@ framework/
 | `Spark.Authorization.Abstractions` | 权限、policy/requirements、资源授权契约与 `AuthorizeAttribute` | Core、Security、MultiTenancy.Abstractions、Microsoft Authorization |
 | `Spark.Authorization` | permission policy provider/handlers、角色/用户检查、执行主体作用域 | Authorization.Abstractions、Security、MultiTenancy.Abstractions、Caching；授权数据经 `IPermissionGrantStore` 契约提供，不直接引用 Identity |
 | `Spark.MultiTenancy.Abstractions` / `Spark.MultiTenancy` | 当前租户契约；租户解析、租户配置与成员校验 | Core；实现依赖 Security |
-| `Spark.Caching` / `Spark.Caching.QuickRedis` | 本地缓存契约/默认实现；按需启用跨实例 QuickRedis provider | Core；Redis provider 依赖 QuickRedis |
+| `Spark.Caching` / `Spark.Caching.QuickRedis` | 缓存契约（string / hash / set / zset / 键管理）与并发合并；框架不注册实现，provider 由运行项目接入 | Core；Redis provider 依赖 Quick.Redis |
 | `Spark.Localization` | 资源、文化查找与回退 | Core |
 | `Spark.AspNetCore` | 请求文化/租户接线、异常与统一响应、限流、健康探针、请求限制 | Core、Security、MultiTenancy、Localization、ASP.NET Core |
 | `Spark.AspNetCore.HttpApi.Abstractions` / `Spark.AspNetCore.HttpApi` | route metadata；应用服务到 Minimal API endpoint、参数绑定和 OpenAPI metadata | Core；实现依赖 Abstractions、Validation、Uow、ASP.NET Core |
@@ -255,22 +279,23 @@ BackgroundJobs.QuickSql -> BackgroundJobs.QuickJob + QuickSql
 
 ### 5.1 模块声明与组合
 
-每个框架/业务模块有一个模块入口类，声明模块元数据、依赖和生命周期配置。示例为设计草案：
+每个框架/业务模块有一个模块入口类，声明模块元数据、依赖和生命周期配置。示例（类型名与 §3.2 的实现一致）：
 
 ```csharp
 [DependsOn(
     typeof(OrdersHttpApiModule),
     typeof(OrdersQuickSqlModule),
     typeof(SparkAuthenticationJwtModule))]
-public sealed class OrdersHttpApiHostModule : QuickModule
+public sealed class OrdersHttpApiHostModule : SparkModule
 {
-    public override void ConfigureServices(QuickServiceConfigurationContext context)
+    // 仓储、handler、contributor 由约定扫描登记（§3.4），模块通常不需要 ConfigureServices。
+    public override void ConfigureServices(SparkModuleContext context)
     {
-        // 注册本模块的服务与选项；示例 API，尚未实现。
+        // 只在这里写非约定的注册：宿主自定义选项绑定、覆盖默认实现等。
     }
 
     public override ValueTask OnApplicationInitializationAsync(
-        QuickApplicationInitializationContext context,
+        SparkApplicationContext context,
         CancellationToken cancellationToken)
     {
         // 仅用于需要显式启动/停止的组件；一般业务服务放在 DI scope 中。
@@ -330,26 +355,25 @@ Acme.Shop.Orders.HttpApi.Host          -> Acme.Shop.Orders.HttpApi + Acme.Shop.O
 
 - 仓储接口放在领域层（或该模块公开的领域契约中），只表达聚合根加载/保存和有业务意义的查询；实现放在模块的 `.QuickSql` 项目。不要让 Application 直接引用 `QuickSqlOrm` 或其他模块的仓储实现。
 - 框架不强制所有实体都创建一个仓储，也不默认加一套复杂的通用仓储继承树。常见 CRUD 可由已选的通用仓储实现承担；有复杂查询、聚合加载、并发更新等需求时再定义自定义接口。
-- 实现通过模块显式注册，默认 Scoped；一个模块不重复注册 ORM：
+- 实现按 §3.4 的约定自动注册，默认 Scoped；一个模块不重复注册 ORM：
 
 ```csharp
 [DependsOn(
     typeof(OrdersDomainModule),
     typeof(SparkQuickSqlModule),
     typeof(SparkDataModule))]
-public sealed class OrdersQuickSqlModule : QuickModule
+public sealed class OrdersQuickSqlModule : SparkModule
 {
-    public override void ConfigureServices(QuickServiceConfigurationContext context)
+    // 仓储、typed context、schema contributor、seed contributor 都由约定扫描登记，
+    // 模块只在需要覆盖生命周期或注册非约定类型时才写 ConfigureServices。
+    public override void ConfigureServices(SparkModuleContext context)
     {
-        context.Services.AddScoped<IOrderRepository, OrderRepository>();
-        context.Services.AddScoped<OrdersDbContext>();
-        context.Services.AddSingleton<IQuickSqlSchemaContributor, OrdersSchemaContributor>();
-        context.Services.AddScoped<IDataSeedContributor, OrdersDataSeedContributor>();
+        context.Services.AddScoped<OrdersReadOnlyQueryService>();
     }
 }
 ```
 
-上面 `IQuickSqlSchemaContributor` / `IDataSeedContributor` 是框架拟定的模块契约名；常规仓储注册使用 Microsoft DI 的 `AddScoped`。如采用源生成自动注册，也必须生成等价的显式服务描述符并在启动期验证重复/缺失实现，不以运行时全程序集扫描作为默认路径。
+上面 `IQuickSqlSchemaContributor` / `IDataSeedContributor` 是框架拟定的模块契约名。注册走 §3.4 的约定扫描：启动期一次完成，验证重复/缺失实现并输出登记清单；AOT profile 下由源生成器产出同一批显式服务描述符，两条路径的结果必须一致。
 `IQuickSqlSchemaContributor` 属于 QuickSql 集成边界；`IDataSeedContributor` 属于 provider-neutral Data 契约。业务 `.QuickSql` 模块只引用自己需要的这两项能力。
 
 仓储边界示例：
@@ -691,6 +715,28 @@ QuickJob 当前默认 `InMemoryJobStore`，它不提供进程重启后的状态�
 
 审计日志是有明确留存/查询需求的业务或安全事实；普通诊断日志用于定位运行问题，二者不可互相替代。QuickSql AOP 可用于记录 SQL 观测、耗时、失败和慢查询，但 SQL 日志不是完整业务审计：应在应用操作/UoW 边界记录业务语义。密码、Authorization header、连接串、令牌、密钥和敏感列必须脱敏/排除。审计失败策略要按数据合规要求明确；安全关键操作不可无日志静默成功。
 
+#### 11.1.1 已定稿的审计形状（2026-12-03，参考 ABP 审计系统）
+
+一个 HTTP 请求对应一条审计记录，四层结构照搬 ABP 的 `AuditLogInfo → AuditLogActionInfo → EntityChangeInfo → EntityPropertyChangeInfo`，落到 `Spark.AuditLogging` 的三张表：
+
+- `SparkAuditLog`（根）：application、actor id/name、tenant id、action、result、execution time/duration、correlation ID、client IP、User-Agent、HTTP method/URL/status，以及**请求参数摘要、响应内容、错误明细**三段 JSON。
+- `SparkAuditLogAction`：service/method/参数 JSON/耗时，一个请求可多条（ABP 同名概念）。
+- `SparkAuditLogChange`：change type（inserted/updated/deleted）、实体类型全名、实体键、属性名、**原值与新值都存**（对齐 ABP 的 `OriginalValue`/`NewValue`），值均经过脱敏。
+
+字段忽略与脱敏按 ABP 的三档机制对齐，命名统一加 `Spark` 前缀：
+
+- `[DisableSparkAuditing]` 可标注在应用服务类型、方法、**参数**和实体属性上；标注参数时保留参数名、把值替换为 `null`（ABP 就是这个语义），而不是整条不记。
+- `SparkAuditLoggingOptions.IgnoredEntityTypes` / `IgnoredParameterNames` / `IgnoredPropertyNames` / `IgnoredUrlPrefixes` 做类型、名字、URL 前缀级排除；`EntityHistorySelectors` 决定哪些实体参与变更审计。
+- 值一律走 `ISparkAuditValueRedactor`：命中敏感名（password/token/secret/stamp/authorization/connectionstring/apikey/salt/hash 等子串）替换为 `***`；超长按 `MaxValueLength` 截断并附 SHA-256 短摘要（不同长值仍可区分，但不落原文）；二进制只存长度+摘要。
+
+与 ABP 有意不同的三点，写清楚免得被当成抄漏：
+
+1. **响应内容默认不记**。ABP 不存响应体；这里按需求支持记录，但只在 `ResponseCapture.Enabled` 打开、且路径不在排除清单、Content-Type 为 JSON、长度截断的前提下写。`/api/auth/**` 与登录/刷新/登出端点始终排除，否则 refresh token 会进审计库。
+2. **审计写入失败默认抛出**（ABP 的 `HideErrors` 默认 `true` 会吞）。安全关键操作不能无记录静默成功；要吞就显式设 `HideFailures = true` 并由实现自己写诊断日志。
+3. 审计行**与业务写同一个事务**提交（ABP 用独立 UoW 保存审计）。因此回滚时审计也不留，不会记录一个没真正发生的变更；需要记录"被拒绝/失败"的操作时显式 `SubmitAsync(denied|failure, ...)`。
+
+扩展点：`ISparkAuditLogContributor.PreContribute/PostContribute`（对齐 ABP 的 `AuditLogContributor`），以及 `ISparkAuditStore` 替换落库实现。请求侧的 URL/method/status/耗时/响应体采集由 `Spark.AuditLogging` 自带的 ASP.NET Core 中间件 `UseSparkAuditLogging()` 负责，放在 `UseSparkTenantResolution()` 之后，这样 actor 与 tenant 已可信。
+
 ### 11.2 Setting
 
 设置声明类型、默认值、可修改范围和敏感级别。推荐解析覆盖次序：
@@ -740,11 +786,14 @@ QuickJob 当前默认 `InMemoryJobStore`，它不提供进程重启后的状态�
 
 ### 11.6 缓存与 Redis
 
-`Spark.Caching` 提供 provider-neutral 缓存接口和默认本地缓存；应用服务依赖缓存契约，不直接依赖 QuickRedis 客户端。`Spark.Caching.QuickRedis` 将缓存契约适配到 QuickRedis，供多实例共享缓存使用。
+`Spark.Caching` 只提供 provider-neutral 缓存契约，**框架不带任何默认实现，也不引用任何 Redis 客户端**；`Spark.Caching.QuickRedis` 是默认集成方案，把契约适配到 QuickRedis，并且是唯一引用客户端库的程序集——以后换别的 Redis 客户端只动这一颗，业务代码不改。选择哪个 provider 由**运行项目**决定：框架模块（含 `Spark.AspNetCore`）不注册 provider，宿主在组合根显式接入。
 
-当前实现：`ISparkCache` 的键支持 TTL、容量上限、区分未命中与缓存的 null，以及 glob 模式删除（`*`）；两个 provider 共用同一套 `SparkCacheSingleFlight` 合并冷键的并发生产。权限缓存键同时含租户段与主体段，所以按主体、按租户、全量三类失效都只是一次模式删除——共享 provider 下失效对其它实例立即可见，进程内 provider 只在本节点生效（其 `CacheDuration` 因此保持短）。QuickRedis provider 只在配置的 `KeyPrefix` 命名空间内匹配与删除，`ClearAsync` 不执行 FLUSHDB，容量与淘汰交给服务端 `maxmemory` 策略；跨节点的冷键请求合并仍是进程内的，两个节点同时未命中会各跑一次工厂。
+契约面（够用即可，不镜像全部 Redis 命令）：string 读写 + TTL + 区分未命中与缓存的 null + `GetOrAdd`、键管理（`KeyExists/Delete/Expire/Ttl/Increment`）、Hash 全套（`HSet/HGet/HGetAll/HDel/HExists/HIncrBy`）、Set 全套（`SAdd/SMembers/SRem/SIsMember`）、ZSet（`ZAdd/ZRange/ZScore`），以及 glob 模式删除（`*`）。**不做 list / stream / pub-sub**：那是消息与失效广播的职责，混进缓存契约会把两件事搅在一起。
 
-- 本地内存缓存只适用于单进程或允许节点间短暂不一致的场景；它不持久化，也不提供跨节点失效一致性。
+- 框架不再提供进程内 provider：多实例不一致是隐性正确性问题，静默退化比启动失败更难查。需要单进程/测试场景时由调用方自备替身（测试册内 fake 不算产品实现）。
+
+失效与键设计：键必须带命名空间段（如 `authz:grants:t{tenantId}:u{subject}`），使"按主体 / 按租户 / 全量"三类失效都只等于一次前缀或 glob 删除；provider 只在配置的 `KeyPrefix` 命名空间内匹配与删除，`ClearAsync` 不执行 FLUSHDB；容量与淘汰交给服务端 `maxmemory` 策略，Redis 5.0 无字段级 TTL，所以只使用键级 TTL。冷键并发合并是进程内的（两个节点同时未命中会各跑一次工厂），跨节点去重不在缓存契约里承诺。
+
 - 缓存项具有明确 key、TTL、大小/容量限制和序列化契约；写入数据后按业务规则失效或版本化相关缓存。可增加防击穿/并发合并，但不得无限缓存用户/租户高基数字段。
 - 数据库仍是权威来源；缓存不可用时是回源、拒绝还是降级由具体用例明确，不能静默返回伪造默认值。
 - 缓存 provider 不隐式承担 SignalR backplane 语义；多实例实时推送需单独选择并验证 backplane，不因使用 QuickRedis 就默认认为其兼容。
@@ -753,7 +802,7 @@ QuickJob 当前默认 `InMemoryJobStore`，它不提供进程重启后的状态�
 
 ### 12.1 性能原则
 
-- API route、模块目录和静态注册优先由 source generator 生成，避免每请求反射、表达式编译和 `Reflection.Emit`。
+- API route、模块目录和静态注册优先由 source generator 生成，避免每请求反射、表达式编译和 `Reflection.Emit`。约定扫描只在组合期执行一次，运行期不再反射；扫描根与命中结果在启动诊断里可见。
 - 消费端优先 async API、`CancellationToken` 和 `ValueTask` 的合适场景；不为所有方法盲目改用 `ValueTask`，避免 API 复杂度大于收益。
 - 所有队列、并发 worker、批次和缓存均有可配置且有上限的容量；默认值应通过压测选定。
 - 利用 QuickSql/Redis 内置连接池和共享 schema metadata；按请求 scoped 的 ORM/DbContext 不可跨线程并发共享。
@@ -767,7 +816,7 @@ QuickJob 当前默认 `InMemoryJobStore`，它不提供进程重启后的状态�
 QuickSql 已有实体源生成器与 AOT-safe 注册入口，但其文档给出的 G1-only 模式有适用限制（例如 Fluent 配置、动态驱动发现、部分投影/导航功能并不全在同一 AOT profile）。因此：
 
 - 普通 .NET 11 JIT 部署为第一支持基线。
-- AOT/trimming 是单独声明的兼容 profile；每个 provider/模块都需通过 linker analyzer、发布和真实执行冒烟测试。
+- AOT/trimming 是单独声明的兼容 profile；每个 provider/模块都需通过 linker analyzer、发布和真实执行冒烟测试。**约定扫描注册属于 JIT 基线 profile**：裁剪会剥掉只被反射引用的类型，因此 AOT 下必须改用源生成清单注册的同一批服务，不能把扫描路径宣称为 AOT 支持。
 - 生成器自身可因 Roslyn 宿主限制采用独立目标框架；不能把 analyzer 的 TFM 与应用运行时 TFM 混为一谈。
 - `runtime-async=on` 是框架默认编译特性；其他运行时/预览 feature flags 不自动启用，需先完成兼容性验证、相关测试，并在性能相关场景证明收益。
 

@@ -38,14 +38,17 @@
 
 ## Phase 4 — QuickSql、UoW、事件、审计与设置
 
-- [x] 实现 QuickSql ORM / 模块数据库上下文及自定义仓储注册。
+- [x] 实现 QuickSql ORM / 模块数据库上下文（`SparkDbContext`）注册。
+- [ ] 仓储与各类扩展点改为约定扫描自动注册（见 §3.4），替换现有手写 `TryAddEnumerable`/`AddScoped`；启动期查重、输出登记清单，AOT profile 走源生成清单。
 - [x] 实现模块迁移贡献（schema contributor）与种子数据初始化（baseline / versioned）。
 - [ ] 提供可重跑的 DbMigrator 入口与迁移记录恢复策略。
 - [x] 实现 UoW 的事务、提交、回滚及多上下文边界。
 - [x] 将幂等记录持久化接入 QuickSql/UoW，验证业务写入与幂等完成记录同事务提交。
-- [ ] 实现领域事件调度及提交前/提交后处理语义。
+- [x] 实现领域事件调度及提交前/提交后处理语义（UoW pre/post-commit 挂点 + `Spark.EventBus.Local`，participant 仅在确有提交前回调时二次保存）。
 - [x] 实现 provider-neutral 缓存契约与 QuickRedis provider，权限失效改为模式删除，跨实例即时可见。
-- [ ] 实现审计记录、脱敏和设置存储/覆盖规则。
+- [ ] 审计按 §11.1.1 补全：请求参数摘要、响应内容（默认关，排除 `/api/auth/**`）、错误明细三段，`[DisableSparkAuditing]` 支持类型/方法/参数/属性，忽略清单与脱敏器可配置，并补 `UseSparkAuditLogging()` 中间件。
+- [ ] `ISparkCache` 扩面（键管理 / Hash / Set / ZSet，不做 list/stream/pub-sub），移除框架内进程内 provider，provider 由运行项目接入，缺 provider 启动期抛错。
+- [ ] 实现设置存储与覆盖规则（系统默认 → 系统配置 → 租户 → 用户，敏感项不回显）。
 - [ ] 覆盖迁移重跑、种子幂等、事务失败恢复和事件顺序测试。
 
 ## Phase 5 — 队列、后台作业、通知与存储
