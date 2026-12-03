@@ -12,6 +12,7 @@ using Spark.AspNetCore;
 using Spark.AspNetCore.Http;
 using Spark.AspNetCore.HttpApi;
 using Spark.AspNetCore.Idempotency;
+using Spark.Idempotency;
 using Spark.AspNetCore.RateLimiting;
 using Spark.Validation.DependencyInjection;
 using Xunit;

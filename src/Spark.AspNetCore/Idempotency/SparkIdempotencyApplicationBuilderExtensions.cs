@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Spark.AspNetCore.Idempotency;
+using Spark.Idempotency;
 
 namespace Spark.AspNetCore;
 

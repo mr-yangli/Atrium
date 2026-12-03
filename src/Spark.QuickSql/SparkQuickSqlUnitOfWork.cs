@@ -1,3 +1,4 @@
+using System.Data;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using QuickSql;
@@ -38,13 +39,24 @@ internal sealed class SparkQuickSqlUnitOfWorkManager(QuickSqlOrm orm) : ISparkUn
         options ??= new SparkUnitOfWorkOptions();
         _begun = true;
 
-        // Must run in the caller's synchronous frame: QuickSql installs the ambient slot there.
+        // QuickSql installs an ambient AsyncLocal slot when it begins a transaction. That slot cannot be
+        // cleared from a later async frame (Commit/Rollback), so it would outlive a completed unit of work
+        // in the caller's flow and make later ORM calls join a finished transaction. Suppress flow here:
+        // the session pin on the ORM is what SaveChanges actually resolves, and it is unbound on finish.
         var transaction = options.IsTransactional
-            ? orm.BeginSessionTransaction(options.IsolationLevel)
+            ? BeginWithoutAmbientFlow(options.IsolationLevel)
             : null;
 
         _current = new SparkQuickSqlUnitOfWork(options, transaction, OnCompleted);
         return _current;
+    }
+
+    IQuickSqlTransaction BeginWithoutAmbientFlow(IsolationLevel isolationLevel)
+    {
+        using (ExecutionContext.SuppressFlow())
+        {
+            return orm.BeginSessionTransaction(isolationLevel);
+        }
     }
 
     void OnCompleted(SparkQuickSqlUnitOfWork unitOfWork)

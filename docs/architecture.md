@@ -1,6 +1,6 @@
 # Spark 模块化单体框架架构设计
 
-> 状态：架构持续演进；当前已实现 `Spark.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Spark.AspNetCore` 统一 HTTP envelope/全局异常处理、编译期动态 API endpoint 生成及其验证管线、可选 endpoint JSON 载荷加解密、模块化 OpenAPI/Scalar 集成、当前用户抽象、多租户解析与隔离、缓存抽象、权限策略/资源授权与显式执行主体，以及 QuickSql 上的显式工作单元/事务边界。其余能力仍待实现。
+> 状态：架构持续演进；当前已实现 `Spark.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Spark.AspNetCore` 统一 HTTP envelope/全局异常处理、编译期动态 API endpoint 生成及其验证管线、可选 endpoint JSON 载荷加解密、模块化 OpenAPI/Scalar 集成、当前用户抽象、多租户解析与隔离、缓存抽象、权限策略/资源授权与显式执行主体、QuickSql 上的显式工作单元/事务边界，以及与 UoW 同事务提交的 QuickSql 幂等存储。其余能力仍待实现。
 > 项目名称：Spark；框架模块、程序集和 NuGet 包统一使用 `Spark.*` 前缀。
 > 目标运行时：.NET 11，框架运行时项目以 `net11.0` 为基线。
 
@@ -553,7 +553,8 @@ if (app.Environment.IsDevelopment())
 - 通过 `AddSparkRateLimiting(...)` 注册 ASP.NET Core 原生策略，或用 `AddSparkFixedWindowRateLimitPolicy(...)` 快速注册 fixed-window；应用服务方法使用 `[SparkRateLimit("policy-name")]` 生成 endpoint policy metadata，并在 routing 后调用 `UseSparkRateLimiter()`。拒绝响应使用标准 envelope、HTTP 429 和 limiter 提供的 `Retry-After`。登录、refresh token、短信验证码和高成本查询应使用互相独立的策略。
 - 仅使用经验证的身份/tenant context 或受信任的来源地址构造 partition key；不要直接采用客户端 tenant header。避免无界高基数 key。ASP.NET Core 默认 limiter 是单进程协调，不等于集群全局配额；多实例全局限制仍需显式选择共享协调实现并定义故障策略。
 - `[SparkIdempotent]` 仅为选定写 endpoint 启用 `Idempotency-Key`。Host 必须调用 `AddSparkIdempotency()`，并注册 `ISparkIdempotencyStore` 与 `ISparkIdempotencyPartitionResolver`；缺失 key 返回 400、处理中或同 key 不同请求返回 409、store 故障 fail-closed 返回 503。partition resolver 必须使用已认证主体/已验证 tenant 等受信任 scope；store 要原子比较 SHA-256 请求摘要并获取 key。摘要绑定 method、Host、escaped path/query、Content-Type、Accept/Accept-Encoding/Accept-Language/Content-Encoding 与有界请求 body；默认请求/响应 body 上限各 1 MiB，配置上限各 64 MiB。响应快照重放 status、body、Content-Type 及有限的安全 header；不支持 `Set-Cookie` 响应。
-- store 的完成记录必须与业务写入处于同一个数据库事务，避免“业务已写但未记录幂等键”。本阶段只定义 middleware 与 provider 契约，不提供内存成功回退，也尚无 QuickSql/UoW 持久化适配器；在能证明同库事务原子性之前，不能将自定义 store 宣称为生产级 exactly-once 保证。获取后发生不确定错误时该 key 保持处理中直至 provider 的保留期限到期，降低重复执行风险；保留期过后同一 key 可再次执行。QuickSql/UoW 集成仍是后续工作。
+- store 的完成记录必须与业务写入处于同一个数据库事务，避免“业务已写但未记录幂等键”。不提供内存成功回退，也不能把自定义 store 宣称为跨消息代理的 exactly-once 保证。获取后发生不确定错误时该 key 保持处理中直至 provider 的保留期限到期，降低重复执行风险；保留期过后同一 key 可再次执行。
+- 持久化契约位于 `Spark.Idempotency`，provider 位于 `Spark.Idempotency.QuickSql`。当请求中注册了 `Spark.Uow` 适配器时，idempotency middleware 在成功获取 key 后打开外层工作单元：endpoint 通过 `ISparkUnitOfWorkManager.Current` 登记业务 context，store 的 `CompleteAsync` 登记完成记录，middleware 统一提交；异常、响应超限或提交失败时回滚，key 留在 in-progress 直到保留期到期。没有 UoW 适配器时仍使用存储自身的事务语义，但不承诺与业务写入同事务。获取 key 使用主键插入或带 lease 条件的更新，不做长时间持有事务。
 
 ## 7. 自定义 JWT 认证与权限授权
 

@@ -11,6 +11,8 @@
   <Project Path="src/Spark.Caching/Spark.Caching.csproj" />
   <Project Path="src/Spark.Data/Spark.Data.csproj" />
   <Project Path="src/Spark.Uow/Spark.Uow.csproj" />
+  <Project Path="src/Spark.Idempotency/Spark.Idempotency.csproj" />
+  <Project Path="src/Spark.Idempotency.QuickSql/Spark.Idempotency.QuickSql.csproj" />
   <Project Path="src/Spark.QuickSql/Spark.QuickSql.csproj" />
   <Project Path="src/Spark.Authorization.Abstractions/Spark.Authorization.Abstractions.csproj" />
   <Project Path="src/Spark.Authorization/Spark.Authorization.csproj" />

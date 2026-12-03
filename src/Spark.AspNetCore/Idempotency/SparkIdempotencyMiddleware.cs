@@ -5,10 +5,13 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Spark.AspNetCore.Http;
 using Spark.AspNetCore.HttpApi;
+using Spark.Idempotency;
+using Spark.Uow;
 
 namespace Spark.AspNetCore.Idempotency;
 
@@ -158,13 +161,41 @@ public sealed class SparkIdempotencyMiddleware(
                             "The idempotency store returned an acquisition without a lease ID.");
                     }
 
-                    await ExecuteAndStoreAsync(
-                        context,
-                        partitionKey,
-                        operation,
-                        idempotencyKey,
-                        acquisition.LeaseId,
-                        store).ConfigureAwait(false);
+                    // When a unit of work adapter is registered, the middleware owns the transaction:
+                    // the endpoint enlists its writes via ISparkUnitOfWorkManager.Current, the store
+                    // enlists the completion record, and one commit settles both. Without an adapter
+                    // the existing store semantics apply.
+                    var manager = context.RequestServices.GetService<ISparkUnitOfWorkManager>();
+                    ISparkUnitOfWork? unitOfWork = null;
+                    if (manager is not null && manager.Current is null)
+                    {
+                        unitOfWork = manager.Begin();
+                    }
+
+                    try
+                    {
+                        await ExecuteAndStoreAsync(
+                            context,
+                            partitionKey,
+                            operation,
+                            idempotencyKey,
+                            acquisition.LeaseId,
+                            store,
+                            unitOfWork).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        if (unitOfWork is { IsCompleted: false })
+                        {
+                            await unitOfWork.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                        }
+
+                        if (unitOfWork is not null)
+                        {
+                            await unitOfWork.DisposeAsync().ConfigureAwait(false);
+                        }
+                    }
+
                     return;
 
                 default:
@@ -184,7 +215,8 @@ public sealed class SparkIdempotencyMiddleware(
         string operation,
         string idempotencyKey,
         string leaseId,
-        ISparkIdempotencyStore store)
+        ISparkIdempotencyStore store,
+        ISparkUnitOfWork? unitOfWork)
     {
         var response = context.Response;
         var originalBody = response.Body;
@@ -275,6 +307,26 @@ public sealed class SparkIdempotencyMiddleware(
                         context.TraceIdentifier);
                     await WriteUnavailableAsync(context).ConfigureAwait(false);
                     return;
+                }
+
+                if (unitOfWork is not null)
+                {
+                    try
+                    {
+                        // The completion record is enlisted by the store; this commit also settles every
+                        // business write the endpoint enlisted in the same ambient unit of work.
+                        await unitOfWork.CommitAsync(context.RequestAborted).ConfigureAwait(false);
+                    }
+                    catch (Exception exception) when (exception is not OperationCanceledException
+                        || !context.RequestAborted.IsCancellationRequested)
+                    {
+                        logger.LogError(
+                            exception,
+                            "The idempotency unit of work could not be committed. TraceId: {TraceId}",
+                            context.TraceIdentifier);
+                        await WriteUnavailableAsync(context).ConfigureAwait(false);
+                        return;
+                    }
                 }
 
                 SetContentLength(response, response.StatusCode, body.Length);

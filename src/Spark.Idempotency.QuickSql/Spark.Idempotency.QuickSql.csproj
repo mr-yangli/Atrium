@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Spark.Idempotency.QuickSql</PackageId>
+    <Description>QuickSql/UoW backed idempotency store for Spark.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Spark.Idempotency\Spark.Idempotency.csproj" />
+    <ProjectReference Include="..\Spark.Uow\Spark.Uow.csproj" />
+    <ProjectReference Include="..\Spark.QuickSql\Spark.QuickSql.csproj" />
+    <PackageReference Include="QuickSql.Core" Version="11.0.0" />
+  </ItemGroup>
+</Project>
