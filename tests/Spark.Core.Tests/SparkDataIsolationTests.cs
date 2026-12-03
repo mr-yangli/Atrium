@@ -322,6 +322,110 @@ public sealed class SparkDataIsolationTests : IDisposable
         public string Title { get; set; } = string.Empty;
     }
 
+    [Fact]
+    public async Task CrossTenantScope_ReadsAcrossTenantsAndRecordsThePurpose()
+    {
+        var logs = new CollectingLogger();
+        using var provider = await BuildProviderAsync(logger: logs);
+        await InsertAsync(provider, 1, "one");
+        await InsertAsync(provider, 2, "two");
+
+        var scope = provider.GetRequiredService<ISparkCrossTenantScope>();
+        var titles = await scope.RunAsync(
+            "host-administration",
+            async (session, _) =>
+            {
+                var rows = await session.Orm.Select<TestDoc>().OrderBy(static row => row.Title).ToListAsync();
+                return rows.Select(static row => row.Title).ToArray();
+            });
+
+        Assert.Equal(new[] { "one", "two" }, titles);
+        Assert.Contains(logs.Messages, static message => message.Contains("host-administration", StringComparison.Ordinal));
+        Assert.False(SparkCrossTenantAccess.IsActive);
+
+        // Ordinary scopes keep their filter, so leaving the scope restores isolation.
+        Assert.Equal(new[] { "one" }, await ReadTitlesAsync(provider, 1));
+    }
+
+    [Fact]
+    public async Task CrossTenantScope_SuspendsTheWriteGuardOnlyForTheDeclaredFlow()
+    {
+        using var provider = await BuildProviderAsync();
+        await InsertAsync(provider, 1, "owned-by-one");
+        var row = (await ReadDocsAsync(provider, 1)).Single();
+
+        var scope = provider.GetRequiredService<ISparkCrossTenantScope>();
+        await scope.RunAsync("migration", async (session, _) =>
+        {
+            var context = new TestDataDbContext(session.Orm, session.Services);
+            context.Docs.Update(row);
+            await context.SaveChangesAsync();
+        });
+
+        var updated = (await ReadDocsAsync(provider, 1)).Single();
+        Assert.Equal("owned-by-one", updated.Title);
+        Assert.NotNull(updated.ModificationTime);
+    }
+
+    [Fact]
+    public async Task CrossTenantScope_RejectsBlankPurposeAndReentrancy()
+    {
+        using var provider = await BuildProviderAsync();
+        var scope = provider.GetRequiredService<ISparkCrossTenantScope>();
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            scope.RunAsync(" ", (_, _) => ValueTask.CompletedTask).AsTask());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await scope.RunAsync("outer", async (_, _) =>
+            {
+                Assert.True(SparkCrossTenantAccess.IsActive);
+                await scope.RunAsync("inner", (_, _) => ValueTask.CompletedTask);
+            });
+        });
+    }
+
+    [Fact]
+    public async Task CrossTenantScope_ForUnknownTenantFailsClosed()
+    {
+        using var provider = await BuildProviderAsync();
+        var scope = provider.GetRequiredService<ISparkCrossTenantScope>();
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => scope.RunForTenantAsync(
+            "provision",
+            new TenantInfo(9999, "ghost", "Ghost"),
+            (_, _) => ValueTask.CompletedTask).AsTask());
+
+        Assert.Contains("9999", exception.Message, StringComparison.Ordinal);
+    }
+
+    sealed class CollectingLogger : Microsoft.Extensions.Logging.ILogger<SparkCrossTenantScope>
+    {
+        readonly System.Collections.Concurrent.ConcurrentBag<string> messages = [];
+
+        public IReadOnlyCollection<string> Messages => messages;
+
+        public IDisposable BeginScope<TState>(TState state) where TState : notnull => new NullScope();
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            Microsoft.Extensions.Logging.LogLevel logLevel,
+            Microsoft.Extensions.Logging.EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+            => messages.Add(formatter(state, exception));
+
+        sealed class NullScope : IDisposable
+        {
+            public void Dispose()
+            {
+            }
+        }
+    }
+
     static string TempPath() => Path.Combine(Path.GetTempPath(), $"spark-{Guid.NewGuid():N}.db");
 
     static void TryDelete(string path)
@@ -348,11 +452,18 @@ public sealed class SparkDataIsolationTests : IDisposable
     async Task<ServiceProvider> BuildProviderAsync(
         ICurrentUser? currentUser = null,
         bool databasePerTenant = false,
-        bool omitTenantConnectionString = false)
+        bool omitTenantConnectionString = false,
+        CollectingLogger? logger = null)
     {
         var services = new ServiceCollection();
         services.AddSparkApplication<DataHostModule>();
+        services.AddLogging();
         services.AddSingleton<IQuickSqlSchemaContributor, TestDocSchemaContributor>();
+        services.AddSingleton<ISparkCrossTenantScope, SparkCrossTenantScope>();
+        if (logger is not null)
+        {
+            services.AddSingleton<Microsoft.Extensions.Logging.ILogger<SparkCrossTenantScope>>(logger);
+        }
         services.Configure<SparkMultiTenancyOptions>(options =>
         {
             options.Tenants.Add(new TenantDefinition { Id = 1, Key = "tenant-one", Name = "Tenant One" });

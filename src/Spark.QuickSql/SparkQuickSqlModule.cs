@@ -30,6 +30,9 @@ public sealed class SparkQuickSqlModule : SparkModule
     {
         context.Services.AddOptions<SparkQuickSqlOptions>();
         context.Services.TryAddScoped<ISparkUnitOfWorkManager, SparkQuickSqlUnitOfWorkManager>();
+
+        // Scoped so the audit entry names the request or job that opened the boundary.
+        context.Services.TryAddScoped<ISparkCrossTenantScope, SparkCrossTenantScope>();
         context.Services.TryAddSingleton<ITenantConnectionStringResolver>(static services =>
             new ConfigurationTenantConnectionStringResolver(
                 services.GetRequiredService<IOptions<SparkQuickSqlOptions>>(),

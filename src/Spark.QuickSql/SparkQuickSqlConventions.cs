@@ -61,7 +61,10 @@ internal static class SparkQuickSqlConventions
     internal static SparkWriteConventions Resolve(IServiceProvider services)
     {
         var options = services.GetRequiredService<IOptions<SparkQuickSqlOptions>>().Value;
-        var needsTenant = options.ApplyTenantFilters || options.RejectForeignTenantWrites;
+        // A reviewed cross-tenant session is built without a tenant, which drops both the filter and
+        // the write guard; audit stamping still applies.
+        var needsTenant = (options.ApplyTenantFilters || options.RejectForeignTenantWrites)
+            && !SparkCrossTenantAccess.IsActive;
         return new SparkWriteConventions(
             options,
             needsTenant
