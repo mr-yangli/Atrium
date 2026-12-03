@@ -1,6 +1,6 @@
 # Spark 模块化单体框架架构设计
 
-> 状态：架构持续演进；当前已实现 `Spark.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Spark.AspNetCore` 统一 HTTP envelope/全局异常处理、编译期动态 API endpoint 生成及其验证管线、可选 endpoint JSON 载荷加解密、模块化 OpenAPI/Scalar 集成、当前用户抽象、多租户解析与隔离、缓存抽象、权限策略/资源授权与显式执行主体、`Spark.Identity` 的用户/角色/权限授予/refresh token 数据与服务（PBKDF2-SHA256 可升级散列、锁定与禁用、单次轮换与重放撤销）、`Spark.Authentication.Jwt` 的签发/Bearer 校验/登录刷新登出端点、QuickSql 上的显式工作单元/事务边界，以及与 UoW 同事务提交的 QuickSql 幂等存储。其余能力仍待实现。
+> 状态：架构持续演进；当前已实现 `Spark.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Spark.AspNetCore` 统一 HTTP envelope/全局异常处理、编译期动态 API endpoint 生成及其验证管线、可选 endpoint JSON 载荷加解密、模块化 OpenAPI/Scalar 集成、当前用户抽象、多租户解析与隔离、缓存抽象、权限策略/资源授权与显式执行主体、`Spark.Identity` 的用户/角色/权限授予/refresh token 数据与服务（PBKDF2-SHA256 可升级散列、锁定与禁用、单次轮换与重放撤销）、`Spark.Authentication.Jwt` 的签发/Bearer 校验/登录刷新登出端点、QuickSql 上的显式工作单元/事务边界、与 UoW 同事务提交的 QuickSql 幂等存储、受控跨租户数据 scope，以及 QuickRedis 共享缓存 provider（跨实例权限失效）。其余能力仍待实现。
 > 项目名称：Spark；框架模块、程序集和 NuGet 包统一使用 `Spark.*` 前缀。
 > 目标运行时：.NET 11，框架运行时项目以 `net11.0` 为基线。
 
@@ -625,7 +625,9 @@ QuickSql 的 `AddQuickSqlOrm` 支持 scoped ORM、按 scope 解析连接串的 f
 
 已落地的接线：`AddSparkQuickSqlOrm` 在每个 scoped ORM 的 `AfterBuild` 中以接口键 `ITenantEntity` 注册 `mandatory: true` 过滤器（`IgnoreQueryFilters()` 压不住），并按 ambient tenant 解析连接串；`DatabasePerTenant` 租户缺连接串时抛错，绝不回落到共享库。由于全局过滤器不管 `SaveChanges` 与批量，`SparkDbContext` 在调用基类保存前统一走 change tracker，完成租户归属赋值、审计列落写（并显式标脏，否则不会进 `SET`）与跨租户写拒绝（`SparkTenantIsolationException`）；链式写侧由 `AuditValue` 逐列承担同一规则。测试覆盖读、链式更新/删除、跟踪 insert/update、`UpdateRange` 批量、host 与租户作用域、以及每租户独立库路由。
 
-唯一未闭合的旁路是 `orm.Ado` 手写 SQL：它不继承任何过滤器，已有测试把这条边界固定下来（未带租户谓词的 `UPDATE` 会跨租户生效）。因此框架口径是——触碰租户表的原生语句必须自带 `TenantId` 参数化谓词；需要跨租户的系统工作在后续提供的受控 API 中显式进行，而不是复用普通租户仓储。
+跨租户的系统工作（开通、迁移、host 管理）走 `Spark.QuickSql` 的 `ISparkCrossTenantScope`：必须给出用途字符串，进入时写一条 warning 级审计日志，工作运行在一个专用 DI scope 上——该 scope 的 ORM 在构建时既没挂租户过滤器也没有写闸，所以语句仍要自己点名目标租户；重复进入当场拒绝，退出后普通 scope 的过滤照旧。测试覆盖跨租户读、写闸挂起、嵌套拒绝与未知租户 fail-closed。
+
+仍未闭合的是原生 SQL 本身：它不继承任何过滤器，已有测试把这条边界固定下来（未带租户谓词的 `UPDATE` 会跨租户生效）。框架口径因此是——触碰租户表的手写语句必须自带 `TenantId` 参数化谓词，跨租户需求一律改走上面的受控 scope，而不是复用普通租户仓储。
 
 ### 8.3 跨数据库边界
 
@@ -739,6 +741,8 @@ QuickJob 当前默认 `InMemoryJobStore`，它不提供进程重启后的状态�
 ### 11.6 缓存与 Redis
 
 `Spark.Caching` 提供 provider-neutral 缓存接口和默认本地缓存；应用服务依赖缓存契约，不直接依赖 QuickRedis 客户端。`Spark.Caching.QuickRedis` 将缓存契约适配到 QuickRedis，供多实例共享缓存使用。
+
+当前实现：`ISparkCache` 的键支持 TTL、容量上限、区分未命中与缓存的 null，以及 glob 模式删除（`*`）；两个 provider 共用同一套 `SparkCacheSingleFlight` 合并冷键的并发生产。权限缓存键同时含租户段与主体段，所以按主体、按租户、全量三类失效都只是一次模式删除——共享 provider 下失效对其它实例立即可见，进程内 provider 只在本节点生效（其 `CacheDuration` 因此保持短）。QuickRedis provider 只在配置的 `KeyPrefix` 命名空间内匹配与删除，`ClearAsync` 不执行 FLUSHDB，容量与淘汰交给服务端 `maxmemory` 策略；跨节点的冷键请求合并仍是进程内的，两个节点同时未命中会各跑一次工厂。
 
 - 本地内存缓存只适用于单进程或允许节点间短暂不一致的场景；它不持久化，也不提供跨节点失效一致性。
 - 缓存项具有明确 key、TTL、大小/容量限制和序列化契约；写入数据后按业务规则失效或版本化相关缓存。可增加防击穿/并发合并，但不得无限缓存用户/租户高基数字段。
