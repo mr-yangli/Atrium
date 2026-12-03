@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <PackageId>Spark.Security</PackageId>
-    <Description>Provider-neutral current-user security abstractions for Spark.</Description>
-  </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\Spark.Core\Spark.Core.csproj" />
-  </ItemGroup>
-</Project>

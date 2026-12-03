@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Atrium.Identity</PackageId>
+    <Description>Framework-owned users, roles, permission grants, and refresh tokens backed by QuickSql.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Atrium.Core\Atrium.Core.csproj" />
+    <ProjectReference Include="..\Atrium.Security\Atrium.Security.csproj" />
+    <ProjectReference Include="..\Atrium.Data\Atrium.Data.csproj" />
+    <ProjectReference Include="..\Atrium.MultiTenancy.Abstractions\Atrium.MultiTenancy.Abstractions.csproj" />
+    <ProjectReference Include="..\Atrium.Authorization.Abstractions\Atrium.Authorization.Abstractions.csproj" />
+    <ProjectReference Include="..\Atrium.QuickSql\Atrium.QuickSql.csproj" />
+    <PackageReference Include="QuickSql.Core" Version="11.0.0" />
+    <PackageReference Include="QuickId" Version="11.0.0" />
+    <PackageReference Include="QuickSql.Generators" Version="11.0.0" />
+  </ItemGroup>
+</Project>

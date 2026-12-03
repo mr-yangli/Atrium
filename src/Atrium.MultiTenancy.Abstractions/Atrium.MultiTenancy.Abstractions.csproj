@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Atrium.MultiTenancy.Abstractions</PackageId>
+    <Description>Provider-neutral tenant context and tenant resolution contracts for Atrium.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Atrium.Core\Atrium.Core.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Atrium.Uow</PackageId>
+    <Description>Provider-neutral unit of work contracts shared by HTTP, jobs and consumers.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Atrium.Core\Atrium.Core.csproj" />
+  </ItemGroup>
+</Project>

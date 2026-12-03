@@ -1,4 +1,4 @@
-# Spark 实施待办清单
+# Atrium 实施待办清单
 
 按架构阶段跟踪功能实现进度。设计与工程约束见 [architecture.md](./architecture.md)；每项功能需按其中的代码审查、验证、注释和提交要求完成。
 
@@ -7,11 +7,11 @@
 - [x] 建立 .NET 11 解决方案及 Core、Validation、ObjectMapping、ASP.NET Core 项目骨架。
 - [x] 实现模块依赖图、依赖顺序及循环依赖检查。
 - [x] 实现模块服务配置阶段、异步启动/关闭生命周期和 Host 托管。
-- [x] 实现 `AddSparkOptions<TOptions>`、默认 section 名推导、显式 section 覆盖和启动期校验。
-- [x] 实现 `SparkError` / `SparkResult<T>` 基础结果契约。
+- [x] 实现 `AddAtriumOptions<TOptions>`、默认 section 名推导、显式 section 覆盖和启动期校验。
+- [x] 实现 `AtriumError` / `AtriumResult<T>` 基础结果契约。
 - [x] 实现统一 HTTP envelope、应用结果映射和全局异常处理。
 - [x] 实现显式强类型对象映射契约、scoped DI 注册及重复映射检测。
-- [x] 新增 `Spark.ObjectMapping.Mapperly`，生成 Mapperly 实现及 `AddSparkObjectMappers()` 编译期注册扩展。
+- [x] 新增 `Atrium.ObjectMapping.Mapperly`，生成 Mapperly 实现及 `AddAtriumObjectMappers()` 编译期注册扩展。
 - [x] 启用 `runtime-async=on` 默认编译特性。
 - [x] 测试册升级到 xUnit v3 + Microsoft.Testing.Platform（`global.json` 的 `test.runner` 开关、真靶缺失时报 skip、运行口径见 [testing.md](./testing.md)）。
 
@@ -27,27 +27,27 @@
 
 ## Phase 3 — 安全、身份、授权与多租户
 
-- [x] 建立 `Spark.Security` 的 `ICurrentUser` 契约、匿名默认值及只读取已认证 claims 的 ASP.NET Core scoped 实现。
+- [x] 建立 `Atrium.Security` 的 `ICurrentUser` 契约、匿名默认值及只读取已认证 claims 的 ASP.NET Core scoped 实现。
 - [x] 实现用户、角色、权限和 refresh token 数据模型及服务（QuickSql 表、PBKDF2-SHA256 内嵌迭代数的散列、锁定/禁用、`OwnerKey` 复合唯一索引）。
 - [x] 实现 JWT Bearer 接入、自定义 token 签发与 refresh token 生命周期（kid 轮换、HS256 锁算法、单次轮换与 family 重放撤销、生成的 login/refresh/logout 端点与 OpenAPI security scheme）。
 - [x] 实现权限策略、资源授权及后台作业显式执行主体上下文。
 - [x] 实现租户解析、验证、上下文及共享库/独立库路由策略。
 - [x] 覆盖跨租户读取、链式更新/删除、跟踪保存与每租户独立库路由的边界测试。
 - [x] 覆盖批量写与原生 SQL 旁路的租户策略与测试（`UpdateRange` 跨租户被拒；`orm.Ado` 不继承过滤器已由测试固定，规则是手写语句必须自带租户谓词）。
-- [x] 为 host 管理/迁移提供显式受控的跨租户执行 API（`ISparkCrossTenantScope`：用途必填、审计日志、专用无过滤 scope、拒绝重入）。
+- [x] 为 host 管理/迁移提供显式受控的跨租户执行 API（`IAtriumCrossTenantScope`：用途必填、审计日志、专用无过滤 scope、拒绝重入）。
 
 ## Phase 4 — QuickSql、UoW、事件、审计与设置
 
-- [x] 实现 QuickSql ORM / 模块数据库上下文（`SparkDbContext`）注册。
+- [x] 实现 QuickSql ORM / 模块数据库上下文（`AtriumDbContext`）注册。
 - [ ] 仓储与各类扩展点改为约定扫描自动注册（见 §3.4），替换现有手写 `TryAddEnumerable`/`AddScoped`；启动期查重、输出登记清单，AOT profile 走源生成清单。
 - [x] 实现模块迁移贡献（schema contributor）与种子数据初始化（baseline / versioned）。
 - [ ] 提供可重跑的 DbMigrator 入口与迁移记录恢复策略。
 - [x] 实现 UoW 的事务、提交、回滚及多上下文边界。
 - [x] 将幂等记录持久化接入 QuickSql/UoW，验证业务写入与幂等完成记录同事务提交。
-- [x] 实现领域事件调度及提交前/提交后处理语义（UoW pre/post-commit 挂点 + `Spark.EventBus.Local`，participant 仅在确有提交前回调时二次保存）。
+- [x] 实现领域事件调度及提交前/提交后处理语义（UoW pre/post-commit 挂点 + `Atrium.EventBus.Local`，participant 仅在确有提交前回调时二次保存）。
 - [x] 实现 provider-neutral 缓存契约与 QuickRedis provider，权限失效改为模式删除，跨实例即时可见。
-- [ ] 审计按 §11.1.1 补全：请求参数摘要、响应内容（默认关，排除 `/api/auth/**`）、错误明细三段，`[DisableSparkAuditing]` 支持类型/方法/参数/属性，忽略清单与脱敏器可配置，并补 `UseSparkAuditLogging()` 中间件。
-- [ ] `ISparkCache` 扩面（键管理 / Hash / Set / ZSet，不做 list/stream/pub-sub），移除框架内进程内 provider，provider 由运行项目接入，缺 provider 启动期抛错。
+- [ ] 审计按 §11.1.1 补全：请求参数摘要、响应内容（默认关，排除 `/api/auth/**`）、错误明细三段，`[DisableAtriumAuditing]` 支持类型/方法/参数/属性，忽略清单与脱敏器可配置，并补 `UseAtriumAuditLogging()` 中间件。
+- [ ] `IAtriumCache` 扩面（键管理 / Hash / Set / ZSet，不做 list/stream/pub-sub），移除框架内进程内 provider，provider 由运行项目接入，缺 provider 启动期抛错。
 - [ ] 实现设置存储与覆盖规则（系统默认 → 系统配置 → 租户 → 用户，敏感项不回显）。
 - [ ] 覆盖迁移重跑、种子幂等、事务失败恢复和事件顺序测试。
 

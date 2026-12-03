@@ -5,8 +5,8 @@
 ## 怎么跑
 
 ```bash
-dotnet test Spark.slnx                                   # 还原 + 构建 + 运行
-dotnet build Spark.slnx -c Release && ./tests/Spark.Core.Tests/bin/Release/net11.0/Spark.Core.Tests.exe
+dotnet test Atrium.slnx                                   # 还原 + 构建 + 运行
+dotnet build Atrium.slnx -c Release && ./tests/Atrium.Core.Tests/bin/Release/net11.0/Atrium.Core.Tests.exe
 ```
 
 根目录 `global.json` 里的 `test.runner = Microsoft.Testing.Platform` 是 `dotnet test` 能走 MTP 的开关；
@@ -15,8 +15,8 @@ dotnet build Spark.slnx -c Release && ./tests/Spark.Core.Tests/bin/Release/net11
 直接跑可执行文件时用**单横线**过滤参数（`--filter-class` 会被拒）：
 
 ```bash
-./tests/Spark.Core.Tests/bin/Debug/net11.0/Spark.Core.Tests.exe -method "*SparkRedisCachingTests*"
-./tests/Spark.Core.Tests/bin/Debug/net11.0/Spark.Core.Tests.exe -class "*SparkTenantResolutionTests"
+./tests/Atrium.Core.Tests/bin/Debug/net11.0/Atrium.Core.Tests.exe -method "*AtriumRedisCachingTests*"
+./tests/Atrium.Core.Tests/bin/Debug/net11.0/Atrium.Core.Tests.exe -class "*AtriumTenantResolutionTests"
 ```
 
 ## 真靶与环境变量
@@ -26,7 +26,7 @@ dotnet build Spark.slnx -c Release && ./tests/Spark.Core.Tests/bin/Release/net11
 | 靶 | 环境变量 | 默认 | 说明 |
 |---|---|---|---|
 | SQLite | 无 | 系统临时目录下的一次性库 | 用例自建自删，覆盖租户隔离、幂等、UoW、Identity 写路径 |
-| Redis | `SPARK_REDIS_CONNECTION` | `127.0.0.1:6379,defaultDatabase=13` | 只用 13 号库自己的前缀命名空间，`ClearAsync` 不执行 FLUSHDB |
+| Redis | `ATRIUM_REDIS_CONNECTION` | `127.0.0.1:6379,defaultDatabase=13` | 只用 13 号库自己的前缀命名空间，`ClearAsync` 不执行 FLUSHDB |
 
 本机 Redis 需要以 `--save ""` 启动：Windows 版在内存吃紧时 BGSAVE 失败会让服务进入 `-MISCONF` 拒写状态，
 表现为缓存用例莫名报错而不是靶的问题。

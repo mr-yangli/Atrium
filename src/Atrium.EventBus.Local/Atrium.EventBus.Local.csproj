@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Atrium.EventBus.Local</PackageId>
+    <Description>In-process domain event dispatch bound to the unit of work.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Atrium.Core\Atrium.Core.csproj" />
+    <ProjectReference Include="..\Atrium.Uow\Atrium.Uow.csproj" />
+    <ProjectReference Include="..\Atrium.EventBus.Abstractions\Atrium.EventBus.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

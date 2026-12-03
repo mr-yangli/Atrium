@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <PackageId>Spark.Idempotency</PackageId>
-    <Description>Provider-neutral idempotency key storage contract for Spark.</Description>
-  </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\Spark.Core\Spark.Core.csproj" />
-  </ItemGroup>
-</Project>

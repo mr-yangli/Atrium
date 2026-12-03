@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Atrium.Authorization</PackageId>
+    <Description>Permission policies, checkers, grant providers, and execution scopes for Atrium.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Atrium.Core\Atrium.Core.csproj" />
+    <ProjectReference Include="..\Atrium.Security\Atrium.Security.csproj" />
+    <ProjectReference Include="..\Atrium.Caching\Atrium.Caching.csproj" />
+    <ProjectReference Include="..\Atrium.MultiTenancy.Abstractions\Atrium.MultiTenancy.Abstractions.csproj" />
+    <ProjectReference Include="..\Atrium.Authorization.Abstractions\Atrium.Authorization.Abstractions.csproj" />
+    <PackageReference Include="Microsoft.AspNetCore.Authorization" Version="11.0.0" />
+  </ItemGroup>
+</Project>

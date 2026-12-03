@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Atrium.Authentication.Jwt</PackageId>
+    <Description>JWT access token issuance, bearer validation, and refresh flow for Atrium.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Atrium.Core\Atrium.Core.csproj" />
+    <ProjectReference Include="..\Atrium.Security\Atrium.Security.csproj" />
+    <ProjectReference Include="..\Atrium.Identity\Atrium.Identity.csproj" />
+    <ProjectReference Include="..\Atrium.MultiTenancy.Abstractions\Atrium.MultiTenancy.Abstractions.csproj" />
+    <ProjectReference Include="..\Atrium.AspNetCore\Atrium.AspNetCore.csproj" />
+    <ProjectReference Include="..\Atrium.AspNetCore.Scalar\Atrium.AspNetCore.Scalar.csproj" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.0" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Atrium.Generators\Atrium.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false">
+      <PrivateAssets>all</PrivateAssets>
+    </ProjectReference>
+  </ItemGroup>
+</Project>

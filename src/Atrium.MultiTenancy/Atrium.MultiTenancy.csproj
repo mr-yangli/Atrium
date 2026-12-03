@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Atrium.MultiTenancy</PackageId>
+    <Description>Tenant registration, resolution, and validation for Atrium.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Atrium.Core\Atrium.Core.csproj" />
+    <ProjectReference Include="..\Atrium.Security\Atrium.Security.csproj" />
+    <ProjectReference Include="..\Atrium.MultiTenancy.Abstractions\Atrium.MultiTenancy.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

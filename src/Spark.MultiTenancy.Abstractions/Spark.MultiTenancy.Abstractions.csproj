@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <PackageId>Spark.MultiTenancy.Abstractions</PackageId>
-    <Description>Provider-neutral tenant context and tenant resolution contracts for Spark.</Description>
-  </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\Spark.Core\Spark.Core.csproj" />
-  </ItemGroup>
-</Project>

@@ -1,7 +1,7 @@
-# Spark 模块化单体框架架构设计
+# Atrium 模块化单体框架架构设计
 
-> 状态：架构持续演进；当前已实现 `Spark.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Spark.AspNetCore` 统一 HTTP envelope/全局异常处理、编译期动态 API endpoint 生成及其验证管线、可选 endpoint JSON 载荷加解密、模块化 OpenAPI/Scalar 集成、当前用户抽象、多租户解析与隔离、缓存抽象、权限策略/资源授权与显式执行主体、`Spark.Identity` 的用户/角色/权限授予/refresh token 数据与服务（PBKDF2-SHA256 可升级散列、锁定与禁用、单次轮换与重放撤销）、`Spark.Authentication.Jwt` 的签发/Bearer 校验/登录刷新登出端点、QuickSql 上的显式工作单元/事务边界、与 UoW 同事务提交的 QuickSql 幂等存储、受控跨租户数据 scope，以及 QuickRedis 共享缓存 provider（跨实例权限失效）。其余能力仍待实现。
-> 项目名称：Spark；框架模块、程序集和 NuGet 包统一使用 `Spark.*` 前缀。
+> 状态：架构持续演进；当前已实现 `Atrium.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Atrium.AspNetCore` 统一 HTTP envelope/全局异常处理、编译期动态 API endpoint 生成及其验证管线、可选 endpoint JSON 载荷加解密、模块化 OpenAPI/Scalar 集成、当前用户抽象、多租户解析与隔离、缓存抽象、权限策略/资源授权与显式执行主体、`Atrium.Identity` 的用户/角色/权限授予/refresh token 数据与服务（PBKDF2-SHA256 可升级散列、锁定与禁用、单次轮换与重放撤销）、`Atrium.Authentication.Jwt` 的签发/Bearer 校验/登录刷新登出端点、QuickSql 上的显式工作单元/事务边界、与 UoW 同事务提交的 QuickSql 幂等存储、受控跨租户数据 scope，以及 QuickRedis 共享缓存 provider（跨实例权限失效）。其余能力仍待实现。
+> 项目名称：Atrium；框架模块、程序集和 NuGet 包统一使用 `Atrium.*` 前缀。
 > 目标运行时：.NET 11，框架运行时项目以 `net11.0` 为基线。
 
 ## 1. 目标与边界
@@ -29,7 +29,7 @@
 | 运行时 | 直接面向 .NET 11；使用当前 SDK 支持的最新 C# / BCL 特性，默认启用 `runtime-async=on`；其他预览/运行时特性需先验证兼容性与收益 |
 | ORM | QuickSql；实体 ID 使用 QuickId |
 | 后台作业 | QuickJob 用于 cron、interval、scheduled、on-demand 作业 |
-| 缓存/协调 | `Spark.Caching` 只出契约、不注册任何实现；provider 由运行项目决定（默认集成 `Spark.Caching.QuickRedis`）。缺 provider 且图中有消费者时启动期抛错，绝不静默退化为节点本地缓存。缓存不作为持久化队列或 SQL 事务替代品 |
+| 缓存/协调 | `Atrium.Caching` 只出契约、不注册任何实现；provider 由运行项目决定（默认集成 `Atrium.Caching.QuickRedis`）。缺 provider 且图中有消费者时启动期抛错，绝不静默退化为节点本地缓存。缓存不作为持久化队列或 SQL 事务替代品 |
 | 依赖注入注册 | 符合命名/接口约定的实现（仓储、领域事件 handler、各类 contributor、模块类）在**启动期按约定扫描自动注册**，扫描根由宿主给出；AOT profile 走源生成清单，两条路径产出等价描述符 |
 | 认证 | 自定义用户/角色/权限模型 + JWT Bearer；不依赖 Identity |
 | 租户 | 混合策略：共享数据库与每租户独立数据库按租户配置 |
@@ -39,7 +39,7 @@
 
 | 数据验证 | API 输入验证 + 应用用例验证 + 领域不变量分层执行 |
 | 对象存储 | MinIO provider + 阿里云 OSS 原生 provider + 本地开发实现；各 provider 独立验证 |
-| 短信 | `Spark.Sms` 契约与 `Spark.Sms.Aliyun` provider 分离 |
+| 短信 | `Atrium.Sms` 契约与 `Atrium.Sms.Aliyun` provider 分离 |
 | API 文档 | ASP.NET Core OpenAPI 描述 + Scalar UI，不引入 Swagger UI |
 | 性能 | 源代码生成优先、异步与有界并发、低分配；性能数字需经基准验证 |
 
@@ -54,7 +54,7 @@
 | 定时/后台作业 | QuickJob 调度器、重试、并发门、`IJobStore` 接缝 | Host 生命周期适配、作用域执行器、可选 QuickSql 持久化 JobStore |
 | Redis | QuickRedis 客户端 | 缓存适配、分布式协调适配；按需引用 |
 | HTTP API | ASP.NET Core | 应用服务 API 源生成器、统一响应/异常管线、权限元数据 |
-| 对象映射 | `Spark.ObjectMapping` 强类型 mapper 契约和 `Spark.ObjectMapping.Mapperly` 源生成集成 | 业务映射规则、复杂转换/投影指南及映射专项测试 |
+| 对象映射 | `Atrium.ObjectMapping` 强类型 mapper 契约和 `Atrium.ObjectMapping.Mapperly` 源生成集成 | 业务映射规则、复杂转换/投影指南及映射专项测试 |
 | 用户与令牌 | ASP.NET Core JWT Bearer 等底层组件 | 不依赖 Identity 的用户/角色/权限模型、令牌签发和 refresh token 生命周期 |
 | 消息队列 | 尚无仓库内 RabbitMQ 框架模块 | 本地传输、RabbitMQ 适配、重试/DLQ、Outbox/Inbox |
 | 对象存储 | 尚无仓库内存储模块 | MinIO、阿里云 OSS、本地 provider 与私有访问策略 |
@@ -126,9 +126,9 @@ RabbitMQ、身份模块、对象存储 provider、框架本身都应作为**新�
 凡是能由命名或接口约定推断出关系的类型，一律框架自动注册，宿主和模块作者不手写 `AddScoped` /
 `TryAddEnumerable`：漏一行就是"看起来配好了、运行时没有服务"。约定覆盖：
 
-- 模块类（`SparkModule` 派生）与 `[DependsOn]` 图。
+- 模块类（`AtriumModule` 派生）与 `[DependsOn]` 图。
 - 仓储：接口 `IOrderRepository` → 实现 `OrderRepository`（按接口名去 `I` 前缀匹配）；聚合根通用仓储一次性注册开放泛型。
-- 领域事件 handler（`ISparkDomainEventHandler<TEvent>`）、权限定义 provider、授权值 provider、资源规则 evaluator、
+- 领域事件 handler（`IAtriumDomainEventHandler<TEvent>`）、权限定义 provider、授权值 provider、资源规则 evaluator、
   租户解析 contributor、种子 contributor、schema contributor、审计 contributor 等 `IEnumerable<TContract>` 消费的实现集合。
 - 模块自己的 typed `DbContext`（默认 Scoped）。
 
@@ -139,9 +139,9 @@ RabbitMQ、身份模块、对象存储 provider、框架本身都应作为**新�
 2. 只在**组合期跑一次**，运行期零反射；结果写启动诊断（谁被注册成什么生命周期），便于发现意外命中。
 3. 幂等 + 查重：同一实现重复命中不叠加注册；同一契约出现两个候选实现（歧义）时启动期抛，而不是靠注册顺序赌一把。
 4. 生命周期由约定默认（仓储/上下文 Scoped，无状态 provider Singleton），需要例外用显式特性标注（如
-   `[SparkExposeServices]` / `[SparkUnitOfWorkLifetime]`）而不是退回手写。
+   `[AtriumExposeServices]` / `[AtriumUnitOfWorkLifetime]`）而不是退回手写。
 5. 显式注册永远优先：宿主自己 `AddScoped` 过的服务，扫描不再覆盖——自动注册是默认值，不是强制。
-6. **AOT/裁剪 profile 不用反射扫描**：由 `Spark.Generators` 在编译期产出等价的显式服务描述符，两条路径必须给出同一份注册结果，
+6. **AOT/裁剪 profile 不用反射扫描**：由 `Atrium.Generators` 在编译期产出等价的显式服务描述符，两条路径必须给出同一份注册结果，
    否则 AOT 冒烟测试直接红（见 §12.2）。
 
 ## 4. 建议的解决方案与模块边界
@@ -151,51 +151,51 @@ RabbitMQ、身份模块、对象存储 provider、框架本身都应作为**新�
 ```text
 framework/
   src/
-    Spark.Core
-    Spark.Generators                 # 单个 analyzer 包；按需生成模块清单、代理、映射和 endpoint
-    Spark.DynamicProxy
-    Spark.Ddd.Domain.Shared
-    Spark.Ddd.Domain
-    Spark.Ddd.Application.Contracts
-    Spark.Ddd.Application
-    Spark.ObjectMapping
-    Spark.Validation
-    Spark.Security
-    Spark.Identity
-    Spark.Authentication.Jwt
-    Spark.Authorization.Abstractions
-    Spark.Authorization
-    Spark.MultiTenancy.Abstractions
-    Spark.MultiTenancy
-    Spark.Data
-    Spark.Uow
-    Spark.QuickSql
-    Spark.Caching
-    Spark.Localization
-    Spark.EventBus.Abstractions
-    Spark.EventBus.Local
-    Spark.EventBus.QuickSql
-    Spark.BackgroundJobs.QuickJob
-    Spark.BackgroundJobs.QuickSql
-    Spark.AuditLogging
-    Spark.Settings
-    Spark.BlobStoring
-    Spark.BlobStoring.QuickSql
-    Spark.Sms
-    Spark.AspNetCore
-    Spark.AspNetCore.HttpApi.Abstractions
-    Spark.AspNetCore.HttpApi
-    Spark.AspNetCore.Scalar
+    Atrium.Core
+    Atrium.Generators                 # 单个 analyzer 包；按需生成模块清单、代理、映射和 endpoint
+    Atrium.DynamicProxy
+    Atrium.Ddd.Domain.Shared
+    Atrium.Ddd.Domain
+    Atrium.Ddd.Application.Contracts
+    Atrium.Ddd.Application
+    Atrium.ObjectMapping
+    Atrium.Validation
+    Atrium.Security
+    Atrium.Identity
+    Atrium.Authentication.Jwt
+    Atrium.Authorization.Abstractions
+    Atrium.Authorization
+    Atrium.MultiTenancy.Abstractions
+    Atrium.MultiTenancy
+    Atrium.Data
+    Atrium.Uow
+    Atrium.QuickSql
+    Atrium.Caching
+    Atrium.Localization
+    Atrium.EventBus.Abstractions
+    Atrium.EventBus.Local
+    Atrium.EventBus.QuickSql
+    Atrium.BackgroundJobs.QuickJob
+    Atrium.BackgroundJobs.QuickSql
+    Atrium.AuditLogging
+    Atrium.Settings
+    Atrium.BlobStoring
+    Atrium.BlobStoring.QuickSql
+    Atrium.Sms
+    Atrium.AspNetCore
+    Atrium.AspNetCore.HttpApi.Abstractions
+    Atrium.AspNetCore.HttpApi
+    Atrium.AspNetCore.Scalar
     # 按需 provider / host 能力
-    Spark.Caching.QuickRedis
-    Spark.AspNetCore.Serilog
-    Spark.AspNetCore.Crypto
-    Spark.AspNetCore.SignalR
-    Spark.EventBus.RabbitMq
-    Spark.BlobStoring.Minio
-    Spark.BlobStoring.Aliyun
-    Spark.BlobStoring.FileSystem     # 仅开发/测试
-    Spark.Sms.Aliyun
+    Atrium.Caching.QuickRedis
+    Atrium.AspNetCore.Serilog
+    Atrium.AspNetCore.Crypto
+    Atrium.AspNetCore.SignalR
+    Atrium.EventBus.RabbitMq
+    Atrium.BlobStoring.Minio
+    Atrium.BlobStoring.Aliyun
+    Atrium.BlobStoring.FileSystem     # 仅开发/测试
+    Atrium.Sms.Aliyun
   samples/
   tests/
 ```
@@ -206,57 +206,57 @@ framework/
 
 命名按 ABP 常用的“框架前缀 + 模块名 + provider/layer 后缀”收敛，先保证项目名、命名空间和模块类名一一对应：
 
-- 框架项目/包使用 `Spark.<Module>`；可替换实现使用 `Spark.<Capability>.<Provider>`，如 provider-neutral `Spark.Data` 与 `Spark.Uow` 配合 `Spark.QuickSql`，以及 `Spark.Caching` + `Spark.Caching.QuickRedis`、`Spark.Localization`、`Spark.EventBus.RabbitMq`、`Spark.BlobStoring.Minio`。
-- 日志直接使用 `Microsoft.Extensions.Logging`，不额外定义 `Spark.Logging` 包；`Spark.AspNetCore.Serilog` 是可选的 ASP.NET Core/Serilog 集成，不把 Serilog 引入 Core。
-- 模块发现、依赖排序和启动生命周期属于框架基础能力，直接放在 `Spark.Core`（可使用 `Modularity` 命名空间/目录），不单独拆 `Spark.Modularity` 项目或包。
-- `Spark.DynamicProxy` 与 `Spark.AspNetCore.HttpApi` 是不同能力：前者为 DI 服务提供拦截器/代理管线，后者将应用服务契约生成 HTTP endpoint。源生成是默认实现；不为未要求的 Castle runtime proxy 增加依赖。
+- 框架项目/包使用 `Atrium.<Module>`；可替换实现使用 `Atrium.<Capability>.<Provider>`，如 provider-neutral `Atrium.Data` 与 `Atrium.Uow` 配合 `Atrium.QuickSql`，以及 `Atrium.Caching` + `Atrium.Caching.QuickRedis`、`Atrium.Localization`、`Atrium.EventBus.RabbitMq`、`Atrium.BlobStoring.Minio`。
+- 日志直接使用 `Microsoft.Extensions.Logging`，不额外定义 `Atrium.Logging` 包；`Atrium.AspNetCore.Serilog` 是可选的 ASP.NET Core/Serilog 集成，不把 Serilog 引入 Core。
+- 模块发现、依赖排序和启动生命周期属于框架基础能力，直接放在 `Atrium.Core`（可使用 `Modularity` 命名空间/目录），不单独拆 `Atrium.Modularity` 项目或包。
+- `Atrium.DynamicProxy` 与 `Atrium.AspNetCore.HttpApi` 是不同能力：前者为 DI 服务提供拦截器/代理管线，后者将应用服务契约生成 HTTP endpoint。源生成是默认实现；不为未要求的 Castle runtime proxy 增加依赖。
 - 业务项目以组织/产品/业务模块为根（例：`Acme.Shop.Orders`），按 `.Domain.Shared`、`.Domain`、`.Application.Contracts`、`.Application`、`.QuickSql`、`.HttpApi`、`.HttpApi.Client`、`.DbMigrator` 和应用级 `.HttpApi.Host` 分层。
-- 动态 API 是 HTTP API 层的一项约定/生成能力，不单独命名为 `DynamicApi` 模块。ABP 的自动 API Controller 属于 `Volo.Abp.AspNetCore.Mvc` 集成；本框架采用 Minimal API endpoint 生成，因此模块命名为 `Spark.AspNetCore.HttpApi`，业务端仍使用 `.HttpApi` 项目后缀。
+- 动态 API 是 HTTP API 层的一项约定/生成能力，不单独命名为 `DynamicApi` 模块。ABP 的自动 API Controller 属于 `Volo.Abp.AspNetCore.Mvc` 集成；本框架采用 Minimal API endpoint 生成，因此模块命名为 `Atrium.AspNetCore.HttpApi`，业务端仍使用 `.HttpApi` 项目后缀。
 - 模块入口类型以完整模块名加 `Module` 结尾，如 `OrdersDomainSharedModule`、`OrdersApplicationContractsModule`、`OrdersQuickSqlModule`、`OrdersHttpApiModule`、`OrdersHttpApiHostModule`。
-- 保留独立的 `Spark.Security` 公共安全模块；它定义 `ICurrentUser` 等跨身份、认证和授权使用的安全抽象，不替代这些具体模块。
-- `Spark.Identity` 是框架自有的用户/角色/凭证模块，不是 ASP.NET Core Identity，也不依赖 `Microsoft.AspNetCore.Identity`。
-- 多租户分为无 Web/ORM 依赖的 `MultiTenancy.Abstractions` 与实现模块；HTTP 请求解析放在通用 `Spark.AspNetCore`，QuickSql 的租户过滤和连接路由由 `Spark.QuickSql` 接入，不另拆仅供单一 Host 使用的 provider 包。
-- `Spark.Generators` 是构建期 analyzer，不是运行时模块；各项目只启用自己用到的生成器功能。
+- 保留独立的 `Atrium.Security` 公共安全模块；它定义 `ICurrentUser` 等跨身份、认证和授权使用的安全抽象，不替代这些具体模块。
+- `Atrium.Identity` 是框架自有的用户/角色/凭证模块，不是 ASP.NET Core Identity，也不依赖 `Microsoft.AspNetCore.Identity`。
+- 多租户分为无 Web/ORM 依赖的 `MultiTenancy.Abstractions` 与实现模块；HTTP 请求解析放在通用 `Atrium.AspNetCore`，QuickSql 的租户过滤和连接路由由 `Atrium.QuickSql` 接入，不另拆仅供单一 Host 使用的 provider 包。
+- `Atrium.Generators` 是构建期 analyzer，不是运行时模块；各项目只启用自己用到的生成器功能。
 - provider 包仅在启用对应 provider 时引用；不要以 `Infrastructure` 或 `Common` 作为所有实现项目的兜底命名。
 
 这些是逻辑模块边界，不要求 v1 就发布二十多个 NuGet 包。可以先少量程序集承载多个模块，待依赖稳定后再按同一命名约定拆包。
 
 | 模块/项目名 | 负责内容 | 直接框架依赖 |
 |---|---|---|
-| `Spark.Core` | 模块发现/生命周期、DI 注册、时钟、ID、基础异常 | .NET 11 / Microsoft DI |
-| `Spark.Generators` | 按 consumer 启用模块清单、代理、映射、校验和 endpoint 生成；仅编译期运行 | Roslyn analyzer APIs |
-| `Spark.DynamicProxy` | 拦截器契约和 DI 服务代理；UoW、验证、审计等拦截器显式注册 | Core |
-| `Spark.Ddd.Domain.Shared` | 稳定常量、枚举、权限/设置定义、共享值类型 | Core |
-| `Spark.Ddd.Domain` | 聚合、领域规则、仓储契约、本地领域事件 | Domain.Shared、EventBus.Abstractions |
-| `Spark.Ddd.Application.Contracts` | 应用服务契约、DTO、权限与 HTTP endpoint metadata | Domain.Shared、Authorization.Abstractions、HttpApi.Abstractions |
-| `Spark.Ddd.Application` | 用例编排、应用服务、验证/映射/授权调用 | Domain、Application.Contracts、Validation、ObjectMapping、Uow |
-| `Spark.ObjectMapping` / `Spark.Validation` | 显式强类型映射；输入/用例验证及结构化错误 | Core；Generators 可选生成实现 |
-| `Spark.Data` | 数据过滤、软删除和种子数据契约；模块数据初始化契约 | Core、Domain.Shared |
-| `Spark.Uow` | HTTP/job/consumer 共用的工作单元生命周期契约 | Core |
-| `Spark.QuickSql` | 根级 QuickSql DI 注册、仓储适配、过滤/种子接线、租户路由、session/事务实现；每个 ORM 路由组只注册一次 | Data、Uow、QuickSql、QuickId；`QuickSql.Generators` 作为 Analyzer |
-| `Spark.Security` | 当前用户与主体/声明约定；不存用户资料 | Core |
-| `Spark.Identity` | 自有用户、角色、凭证、成员关系与 refresh token 数据 | Security、MultiTenancy.Abstractions、QuickSql |
-| `Spark.Authentication.Jwt` | JWT Bearer 验证、token/refresh 生命周期、登录/刷新/登出端点 | Security、Identity、ASP.NET Core JWT Bearer；端点与文档方案另需 AspNetCore、AspNetCore.Scalar |
-| `Spark.Authorization.Abstractions` | 权限、policy/requirements、资源授权契约与 `AuthorizeAttribute` | Core、Security、MultiTenancy.Abstractions、Microsoft Authorization |
-| `Spark.Authorization` | permission policy provider/handlers、角色/用户检查、执行主体作用域 | Authorization.Abstractions、Security、MultiTenancy.Abstractions、Caching；授权数据经 `IPermissionGrantStore` 契约提供，不直接引用 Identity |
-| `Spark.MultiTenancy.Abstractions` / `Spark.MultiTenancy` | 当前租户契约；租户解析、租户配置与成员校验 | Core；实现依赖 Security |
-| `Spark.Caching` / `Spark.Caching.QuickRedis` | 缓存契约（string / hash / set / zset / 键管理）与并发合并；框架不注册实现，provider 由运行项目接入 | Core；Redis provider 依赖 Quick.Redis |
-| `Spark.Localization` | 资源、文化查找与回退 | Core |
-| `Spark.AspNetCore` | 请求文化/租户接线、异常与统一响应、限流、健康探针、请求限制 | Core、Security、MultiTenancy、Localization、ASP.NET Core |
-| `Spark.AspNetCore.HttpApi.Abstractions` / `Spark.AspNetCore.HttpApi` | route metadata；应用服务到 Minimal API endpoint、参数绑定和 OpenAPI metadata | Core；实现依赖 Abstractions、Validation、Uow、ASP.NET Core |
-| `Spark.AspNetCore.Scalar` | OpenAPI 聚合和 Scalar UI | HttpApi、ASP.NET Core OpenAPI、Scalar |
-| `Spark.EventBus.Abstractions` / `.Local` | 领域/集成事件契约、本地有界分发 | Core；Local 使用 `System.Threading.Channels` |
-| `Spark.EventBus.QuickSql` | Outbox/Inbox 持久化、QuickSql 同库事务和 dispatcher 状态 | EventBus.Abstractions、QuickSql、Uow |
-| `Spark.EventBus.RabbitMq` | RabbitMQ transport、publisher confirm、retry/DLQ | EventBus.Abstractions、RabbitMQ client |
-| `Spark.BackgroundJobs.QuickJob` | QuickJob 生命周期托管、DI scope 与 UoW executor | Core、Uow、QuickJob |
-| `Spark.BackgroundJobs.QuickSql` | 生产环境持久 JobStore / claim lease | BackgroundJobs.QuickJob、QuickSql |
-| `Spark.AuditLogging` / `Spark.Settings` | 操作/实体审计；系统/租户/用户运行期设置 | Core、Security、MultiTenancy、QuickSql；设置缓存依赖 Caching |
-| `Spark.BlobStoring` / `.QuickSql` | 私有对象存取/授权契约；对象元数据与租户归属持久化 | Core、Security、MultiTenancy.Abstractions；QuickSql adapter 依赖 QuickSql |
-| `Spark.BlobStoring.Minio` / `.Aliyun` | MinIO 与阿里云 OSS provider（分别按需引用） | BlobStoring、对应 SDK |
-| `Spark.Sms` / `Spark.Sms.Aliyun` | provider-neutral 短信契约；阿里云发送/回执适配 | Core；Aliyun provider 依赖短信 SDK |
-| `Spark.AspNetCore.Serilog` | 可选 Serilog request logging 接入，sink 由 Host 配置 | AspNetCore、Serilog.AspNetCore |
-| `Spark.AspNetCore.Crypto` / `.SignalR` | 可选 endpoint 载荷加解密；可选实时 Hub | AspNetCore、Security；SignalR 另依赖 MultiTenancy |
-| `Spark.BlobStoring.FileSystem` | 本地开发/测试对象存储 | BlobStoring |
+| `Atrium.Core` | 模块发现/生命周期、DI 注册、时钟、ID、基础异常 | .NET 11 / Microsoft DI |
+| `Atrium.Generators` | 按 consumer 启用模块清单、代理、映射、校验和 endpoint 生成；仅编译期运行 | Roslyn analyzer APIs |
+| `Atrium.DynamicProxy` | 拦截器契约和 DI 服务代理；UoW、验证、审计等拦截器显式注册 | Core |
+| `Atrium.Ddd.Domain.Shared` | 稳定常量、枚举、权限/设置定义、共享值类型 | Core |
+| `Atrium.Ddd.Domain` | 聚合、领域规则、仓储契约、本地领域事件 | Domain.Shared、EventBus.Abstractions |
+| `Atrium.Ddd.Application.Contracts` | 应用服务契约、DTO、权限与 HTTP endpoint metadata | Domain.Shared、Authorization.Abstractions、HttpApi.Abstractions |
+| `Atrium.Ddd.Application` | 用例编排、应用服务、验证/映射/授权调用 | Domain、Application.Contracts、Validation、ObjectMapping、Uow |
+| `Atrium.ObjectMapping` / `Atrium.Validation` | 显式强类型映射；输入/用例验证及结构化错误 | Core；Generators 可选生成实现 |
+| `Atrium.Data` | 数据过滤、软删除和种子数据契约；模块数据初始化契约 | Core、Domain.Shared |
+| `Atrium.Uow` | HTTP/job/consumer 共用的工作单元生命周期契约 | Core |
+| `Atrium.QuickSql` | 根级 QuickSql DI 注册、仓储适配、过滤/种子接线、租户路由、session/事务实现；每个 ORM 路由组只注册一次 | Data、Uow、QuickSql、QuickId；`QuickSql.Generators` 作为 Analyzer |
+| `Atrium.Security` | 当前用户与主体/声明约定；不存用户资料 | Core |
+| `Atrium.Identity` | 自有用户、角色、凭证、成员关系与 refresh token 数据 | Security、MultiTenancy.Abstractions、QuickSql |
+| `Atrium.Authentication.Jwt` | JWT Bearer 验证、token/refresh 生命周期、登录/刷新/登出端点 | Security、Identity、ASP.NET Core JWT Bearer；端点与文档方案另需 AspNetCore、AspNetCore.Scalar |
+| `Atrium.Authorization.Abstractions` | 权限、policy/requirements、资源授权契约与 `AuthorizeAttribute` | Core、Security、MultiTenancy.Abstractions、Microsoft Authorization |
+| `Atrium.Authorization` | permission policy provider/handlers、角色/用户检查、执行主体作用域 | Authorization.Abstractions、Security、MultiTenancy.Abstractions、Caching；授权数据经 `IPermissionGrantStore` 契约提供，不直接引用 Identity |
+| `Atrium.MultiTenancy.Abstractions` / `Atrium.MultiTenancy` | 当前租户契约；租户解析、租户配置与成员校验 | Core；实现依赖 Security |
+| `Atrium.Caching` / `Atrium.Caching.QuickRedis` | 缓存契约（string / hash / set / zset / 键管理）与并发合并；框架不注册实现，provider 由运行项目接入 | Core；Redis provider 依赖 Quick.Redis |
+| `Atrium.Localization` | 资源、文化查找与回退 | Core |
+| `Atrium.AspNetCore` | 请求文化/租户接线、异常与统一响应、限流、健康探针、请求限制 | Core、Security、MultiTenancy、Localization、ASP.NET Core |
+| `Atrium.AspNetCore.HttpApi.Abstractions` / `Atrium.AspNetCore.HttpApi` | route metadata；应用服务到 Minimal API endpoint、参数绑定和 OpenAPI metadata | Core；实现依赖 Abstractions、Validation、Uow、ASP.NET Core |
+| `Atrium.AspNetCore.Scalar` | OpenAPI 聚合和 Scalar UI | HttpApi、ASP.NET Core OpenAPI、Scalar |
+| `Atrium.EventBus.Abstractions` / `.Local` | 领域/集成事件契约、本地有界分发 | Core；Local 使用 `System.Threading.Channels` |
+| `Atrium.EventBus.QuickSql` | Outbox/Inbox 持久化、QuickSql 同库事务和 dispatcher 状态 | EventBus.Abstractions、QuickSql、Uow |
+| `Atrium.EventBus.RabbitMq` | RabbitMQ transport、publisher confirm、retry/DLQ | EventBus.Abstractions、RabbitMQ client |
+| `Atrium.BackgroundJobs.QuickJob` | QuickJob 生命周期托管、DI scope 与 UoW executor | Core、Uow、QuickJob |
+| `Atrium.BackgroundJobs.QuickSql` | 生产环境持久 JobStore / claim lease | BackgroundJobs.QuickJob、QuickSql |
+| `Atrium.AuditLogging` / `Atrium.Settings` | 操作/实体审计；系统/租户/用户运行期设置 | Core、Security、MultiTenancy、QuickSql；设置缓存依赖 Caching |
+| `Atrium.BlobStoring` / `.QuickSql` | 私有对象存取/授权契约；对象元数据与租户归属持久化 | Core、Security、MultiTenancy.Abstractions；QuickSql adapter 依赖 QuickSql |
+| `Atrium.BlobStoring.Minio` / `.Aliyun` | MinIO 与阿里云 OSS provider（分别按需引用） | BlobStoring、对应 SDK |
+| `Atrium.Sms` / `Atrium.Sms.Aliyun` | provider-neutral 短信契约；阿里云发送/回执适配 | Core；Aliyun provider 依赖短信 SDK |
+| `Atrium.AspNetCore.Serilog` | 可选 Serilog request logging 接入，sink 由 Host 配置 | AspNetCore、Serilog.AspNetCore |
+| `Atrium.AspNetCore.Crypto` / `.SignalR` | 可选 endpoint 载荷加解密；可选实时 Hub | AspNetCore、Security；SignalR 另依赖 MultiTenancy |
+| `Atrium.BlobStoring.FileSystem` | 本地开发/测试对象存储 | BlobStoring |
 
 业务模块只引用自己使用的契约和框架抽象；应用 Host 是 provider 组合根。身份、授权、租户、持久化、Outbox、后台作业之间的主要依赖方向如下：
 
@@ -279,7 +279,7 @@ BackgroundJobs.QuickSql -> BackgroundJobs.QuickJob + QuickSql
 
 ## 5. 参考 ABP 的业务模块设计
 
-模块组织参考 [ABP 模块化设计](https://abp.io/docs/latest/framework/architecture/modularity/basics) 的核心思路：以独立模块封装能力、显式声明依赖、分离业务层与基础设施、通过模块生命周期组合成应用。HTTP API 命名参考 ABP 的 [Auto API Controllers](https://abp.io/docs/latest/framework/api-development/auto-controllers)：它是 `AspNetCore.Mvc`/`HttpApi` 集成中的 API 暴露能力，不是名为 `DynamicApi` 的独立 ABP 模块。Spark 采用 Minimal API endpoint 生成，故以 `Spark.AspNetCore.HttpApi` 命名，不照搬 `Mvc` 包名。这里只借鉴架构原则，不复制 ABP API、容器实现或完整框架范围；模块运行于同一个进程，不按模块拆成微服务。 逐个框架模块对应参考哪些 ABP 页面、借什么、明确不借什么，见 §5.7 对照表。
+模块组织参考 [ABP 模块化设计](https://abp.io/docs/latest/framework/architecture/modularity/basics) 的核心思路：以独立模块封装能力、显式声明依赖、分离业务层与基础设施、通过模块生命周期组合成应用。HTTP API 命名参考 ABP 的 [Auto API Controllers](https://abp.io/docs/latest/framework/api-development/auto-controllers)：它是 `AspNetCore.Mvc`/`HttpApi` 集成中的 API 暴露能力，不是名为 `DynamicApi` 的独立 ABP 模块。Atrium 采用 Minimal API endpoint 生成，故以 `Atrium.AspNetCore.HttpApi` 命名，不照搬 `Mvc` 包名。这里只借鉴架构原则，不复制 ABP API、容器实现或完整框架范围；模块运行于同一个进程，不按模块拆成微服务。 逐个框架模块对应参考哪些 ABP 页面、借什么、明确不借什么，见 §5.7 对照表。
 
 ### 5.1 模块声明与组合
 
@@ -289,17 +289,17 @@ BackgroundJobs.QuickSql -> BackgroundJobs.QuickJob + QuickSql
 [DependsOn(
     typeof(OrdersHttpApiModule),
     typeof(OrdersQuickSqlModule),
-    typeof(SparkAuthenticationJwtModule))]
-public sealed class OrdersHttpApiHostModule : SparkModule
+    typeof(AtriumAuthenticationJwtModule))]
+public sealed class OrdersHttpApiHostModule : AtriumModule
 {
     // 仓储、handler、contributor 由约定扫描登记（§3.4），模块通常不需要 ConfigureServices。
-    public override void ConfigureServices(SparkModuleContext context)
+    public override void ConfigureServices(AtriumModuleContext context)
     {
         // 只在这里写非约定的注册：宿主自定义选项绑定、覆盖默认实现等。
     }
 
     public override ValueTask OnApplicationInitializationAsync(
-        SparkApplicationContext context,
+        AtriumApplicationContext context,
         CancellationToken cancellationToken)
     {
         // 仅用于需要显式启动/停止的组件；一般业务服务放在 DI scope 中。
@@ -310,7 +310,7 @@ public sealed class OrdersHttpApiHostModule : SparkModule
 
 `DependsOn` 是显式、可静态分析的模块依赖，而不是通过程序集名字猜依赖。Host 只需指定根模块；模块系统递归收集依赖并验证无环，然后按拓扑序配置和启动。可选 provider（RabbitMQ、S3/OSS、短信）由 Host 显式选择，不能因为模块依赖关系而静默连接外部服务。
 
-框架基础设施模块（Security、Identity、Authentication、Authorization、MultiTenancy、Data、Uow、Caching、Localization、EventBus、BackgroundJobs、AuditLogging、Settings、BlobStoring、Sms，以及按需的 AspNetCore.Crypto/SignalR）也遵循相同的模块契约。`Spark.Security` 只承载当前用户与主体/声明约定；用户数据归 Identity，令牌协议归 Authentication，权限判定归 Authorization。`Spark.Data` 的边界参考 ABP 的 [Data Filtering](https://abp.io/docs/latest/framework/infrastructure/data-filtering) 和 [Data Seeding](https://abp.io/docs/latest/framework/infrastructure/data-seeding)：它定义 provider-neutral 数据过滤/种子数据契约，`Spark.QuickSql` 负责接入 QuickSql ORM。UoW 单独定义跨入口（HTTP、job、consumer）的作用域和提交/回滚语义，QuickSql 的事务/session 实现由 `Spark.QuickSql` 提供，参考 ABP 的 [Unit of Work](https://abp.io/docs/latest/framework/architecture/domain-driven-design/unit-of-work)。缓存抽象参考 ABP 的 [Caching](https://abp.io/docs/latest/framework/fundamentals/caching)：`Spark.Caching` 不绑定 Redis，`Spark.Caching.QuickRedis` 仅在需要跨实例缓存时接入。`Spark.Localization` 负责资源与回退，ASP.NET Core 请求文化集成作为 `Spark.AspNetCore` 的一部分。其他 provider 与核心抽象分离，例如 RabbitMQ、MinIO、阿里云 OSS 和短信 provider 不进入领域模块。
+框架基础设施模块（Security、Identity、Authentication、Authorization、MultiTenancy、Data、Uow、Caching、Localization、EventBus、BackgroundJobs、AuditLogging、Settings、BlobStoring、Sms，以及按需的 AspNetCore.Crypto/SignalR）也遵循相同的模块契约。`Atrium.Security` 只承载当前用户与主体/声明约定；用户数据归 Identity，令牌协议归 Authentication，权限判定归 Authorization。`Atrium.Data` 的边界参考 ABP 的 [Data Filtering](https://abp.io/docs/latest/framework/infrastructure/data-filtering) 和 [Data Seeding](https://abp.io/docs/latest/framework/infrastructure/data-seeding)：它定义 provider-neutral 数据过滤/种子数据契约，`Atrium.QuickSql` 负责接入 QuickSql ORM。UoW 单独定义跨入口（HTTP、job、consumer）的作用域和提交/回滚语义，QuickSql 的事务/session 实现由 `Atrium.QuickSql` 提供，参考 ABP 的 [Unit of Work](https://abp.io/docs/latest/framework/architecture/domain-driven-design/unit-of-work)。缓存抽象参考 ABP 的 [Caching](https://abp.io/docs/latest/framework/fundamentals/caching)：`Atrium.Caching` 不绑定 Redis，`Atrium.Caching.QuickRedis` 仅在需要跨实例缓存时接入。`Atrium.Localization` 负责资源与回退，ASP.NET Core 请求文化集成作为 `Atrium.AspNetCore` 的一部分。其他 provider 与核心抽象分离，例如 RabbitMQ、MinIO、阿里云 OSS 和短信 provider 不进入领域模块。
 
 ### 5.2 业务模块分层
 
@@ -346,7 +346,7 @@ Acme.Shop.Orders.HttpApi.Host          -> Acme.Shop.Orders.HttpApi + Acme.Shop.O
 依赖约束：
 
 - `Domain` 只依赖本模块 `Domain.Shared` 和共享内核；仓储接口定义在领域/应用抽象边界，由 `Orders.QuickSql` 实现。
-- `Application.Contracts` 不引用 `Domain`、QuickSql 或 ASP.NET Core Host/runtime；如需 endpoint metadata，可引用 `Spark.AspNetCore.HttpApi.Abstractions`，使用无 MVC runtime 依赖的 route attributes。policy declaration 通过 `Spark.Authorization.Abstractions` 使用 `Microsoft.AspNetCore.Authorization` 包中的 `AuthorizeAttribute`；`Spark.Authorization` 提供 policy provider/handlers，HTTP Host 使用标准 Authorization middleware。
+- `Application.Contracts` 不引用 `Domain`、QuickSql 或 ASP.NET Core Host/runtime；如需 endpoint metadata，可引用 `Atrium.AspNetCore.HttpApi.Abstractions`，使用无 MVC runtime 依赖的 route attributes。policy declaration 通过 `Atrium.Authorization.Abstractions` 使用 `Microsoft.AspNetCore.Authorization` 包中的 `AuthorizeAttribute`；`Atrium.Authorization` 提供 policy provider/handlers，HTTP Host 使用标准 Authorization middleware。
 - `Application` 使用本模块契约与领域模型执行用例；跨模块同步调用只依赖对方公开的 Application Contracts。
 - `Orders.QuickSql` 实现持久化契约；不得把仓储实现或 ORM 实体暴露给其他模块。
 - `HttpApi` 暴露模块 API，可调用 Application；`HttpApi.Client` 是跨进程消费者需要时才提供的适配器，单体内部调用不绕 HTTP。
@@ -364,13 +364,13 @@ Acme.Shop.Orders.HttpApi.Host          -> Acme.Shop.Orders.HttpApi + Acme.Shop.O
 ```csharp
 [DependsOn(
     typeof(OrdersDomainModule),
-    typeof(SparkQuickSqlModule),
-    typeof(SparkDataModule))]
-public sealed class OrdersQuickSqlModule : SparkModule
+    typeof(AtriumQuickSqlModule),
+    typeof(AtriumDataModule))]
+public sealed class OrdersQuickSqlModule : AtriumModule
 {
     // 仓储、typed context、schema contributor、seed contributor 都由约定扫描登记，
     // 模块只在需要覆盖生命周期或注册非约定类型时才写 ConfigureServices。
-    public override void ConfigureServices(SparkModuleContext context)
+    public override void ConfigureServices(AtriumModuleContext context)
     {
         context.Services.AddScoped<OrdersReadOnlyQueryService>();
     }
@@ -404,7 +404,7 @@ public sealed class OrdersDbContext(QuickSqlOrm orm) : QuickSql.DbContext(orm)
 }
 ```
 
-`Spark.QuickSql` 在 Host 组合阶段调用 QuickSql `AddQuickSqlOrm(...)` 一次，为请求/作业 scope 提供同一个 scoped `QuickSqlOrm`；每个模块仅注册自己的 typed context 和仓储。QuickSql `AddQuickSqlOrm` 的 `AfterBuild` 用于按 scope 装配当前租户过滤器、软删除和 AOP，不用它重复注册 ORM。typed context 也必须 Scoped，不能 Singleton，也不能跨并发任务共享。
+`Atrium.QuickSql` 在 Host 组合阶段调用 QuickSql `AddQuickSqlOrm(...)` 一次，为请求/作业 scope 提供同一个 scoped `QuickSqlOrm`；每个模块仅注册自己的 typed context 和仓储。QuickSql `AddQuickSqlOrm` 的 `AfterBuild` 用于按 scope 装配当前租户过滤器、软删除和 AOP，不用它重复注册 ORM。typed context 也必须 Scoped，不能 Singleton，也不能跨并发任务共享。
 
 同一数据库目标的多个模块可共享 scoped `QuickSqlOrm`，UoW 对实际参与的 typed contexts 按序 `SaveChanges`，并在实现中验证是否通过 QuickSql session-pinned transaction 实现一个数据库内的原子提交。各 context 有各自的 ChangeTracker，因此不能假设两个模块 context 自动共享实体身份映射。若一个业务用例需要跨模块原子写入，应由 UoW 显式 enlist 所有上下文；没有验证该行为前，不承诺原子性。
 
@@ -430,7 +430,7 @@ QuickSql 普通 `AddQuickSqlOrm` 使用运行时实体注册表；`AddQuickSqlOr
 
 #### 模块种子数据初始化
 
-参考 ABP Data Seeding 的模块贡献方式，但只保留项目需要的契约：模块通过 `IDataSeedContributor` 提供初始角色/权限、必要默认设置或业务必需的参考数据；`Spark.Data` 定义契约，QuickSql 适配器负责在已完成 schema 初始化后调用贡献者。
+参考 ABP Data Seeding 的模块贡献方式，但只保留项目需要的契约：模块通过 `IDataSeedContributor` 提供初始角色/权限、必要默认设置或业务必需的参考数据；`Atrium.Data` 定义契约，QuickSql 适配器负责在已完成 schema 初始化后调用贡献者。
 
 `DbMigrator` 在数据库结构可用后创建 scope，设置明确的系统执行主体和 tenant context，再按模块依赖顺序运行 contributors。种子写入必须幂等（以稳定业务键判断，不靠每次启动盲目 INSERT），默认值不得覆盖管理员已修改的数据；不同租户的种子显式使用目标 tenant scope。大规模初始化采用可观测的批处理与断点，而非一个无界事务。
 
@@ -445,20 +445,20 @@ QuickSql 普通 `AddQuickSqlOrm` 使用运行时实体注册表；`AddQuickSqlOr
 - Create/Update 请求只映射允许客户端写入的字段；聚合标识、租户、创建者、权限状态等由服务端上下文或领域方法维护，禁止“整 DTO 覆盖实体”。
 - 读侧大结果集优先通过 QuickSql 支持的投影直接取 DTO 所需列，避免先完整物化实体再逐行映射。QuickSql 查询不是 `IQueryable<T>`，不以 AutoMapper `ProjectTo` 作为框架查询方案；需要自定义投影时用 QuickSql 支持的投影或手写查询适配。
 - 映射执行不承担验证、授权、数据库持久化或隐式副作用；映射规则应可单测并保持确定性。
-- `Spark.ObjectMapping` 提供 `ISparkObjectMapper<TSource, TDestination>` 和 `AddSparkObjectMapper<TSource, TDestination, TMapper>` 显式 scoped 注册；同一源/目标类型重复注册会在装配时失败。
-- `Spark.ObjectMapping.Mapperly` 集成稳定版 Riok.Mapperly 源生成器及 Spark mapper 注册生成器，生成 mapper 的强类型实现和 `AddSparkObjectMappers()` 注册扩展。应用模块调用一次生成的扩展即可注册当前编译中的 mapper；重复源/目标类型在编译期报错，不做运行时扫描。
+- `Atrium.ObjectMapping` 提供 `IAtriumObjectMapper<TSource, TDestination>` 和 `AddAtriumObjectMapper<TSource, TDestination, TMapper>` 显式 scoped 注册；同一源/目标类型重复注册会在装配时失败。
+- `Atrium.ObjectMapping.Mapperly` 集成稳定版 Riok.Mapperly 源生成器及 Atrium mapper 注册生成器，生成 mapper 的强类型实现和 `AddAtriumObjectMappers()` 注册扩展。应用模块调用一次生成的扩展即可注册当前编译中的 mapper；重复源/目标类型在编译期报错，不做运行时扫描。
 
 ```csharp
 [Mapper]
-public partial class CreateUserMapper : ISparkObjectMapper<CreateUserRequest, UserResponse>
+public partial class CreateUserMapper : IAtriumObjectMapper<CreateUserRequest, UserResponse>
 {
     [MapperIgnoreSource(nameof(CreateUserRequest.IsAdministrator))]
     [MapperIgnoreTarget(nameof(UserResponse.IsAdministrator))]
     public partial UserResponse Map(CreateUserRequest source);
 }
 
-public override void ConfigureServices(SparkModuleContext context)
-    => context.Services.AddSparkObjectMappers();
+public override void ConfigureServices(AtriumModuleContext context)
+    => context.Services.AddAtriumObjectMappers();
 ```
 
 ### 5.6 数据验证
@@ -470,40 +470,40 @@ public override void ConfigureServices(SparkModuleContext context)
 3. **领域不变量**：聚合在创建/变更时自行维护业务状态合法性；不能只依赖 HTTP 验证器，因为同一用例也可能由 job 或消息调用。
 4. **持久化契约校验**：QuickSql 的实体契约/生成验证用于实体元数据和数据写入形状等约束，不等于应用请求 DTO 的完整业务验证，也不能取代领域不变量。
 
-`Spark.Validation` 提供有类型的验证器/执行服务、DataAnnotations 默认实现及结构化错误。DataAnnotations 适配器递归验证嵌套对象和集合，并用点号/索引生成稳定成员路径（如 `Address.City`、`Items[0].Name`）；循环对象图只沿当前递归路径去重。动态 API 在调用应用服务前验证 route/query/body 输入参数，跳过 `CancellationToken` 和 `[FromServices]` 依赖。跨字段或依赖服务的规则通过有类型的自定义 validator 实现。第三方验证库可做可选适配器，不应成为 Core/Domain 的强制依赖。ASP.NET Core 异常处理器将 `SparkValidationException` 映射为统一 400 envelope；验证消息必须是安全、面向用户的内容，验证失败不得静默忽略或转换成成功响应。
+`Atrium.Validation` 提供有类型的验证器/执行服务、DataAnnotations 默认实现及结构化错误。DataAnnotations 适配器递归验证嵌套对象和集合，并用点号/索引生成稳定成员路径（如 `Address.City`、`Items[0].Name`）；循环对象图只沿当前递归路径去重。动态 API 在调用应用服务前验证 route/query/body 输入参数，跳过 `CancellationToken` 和 `[FromServices]` 依赖。跨字段或依赖服务的规则通过有类型的自定义 validator 实现。第三方验证库可做可选适配器，不应成为 Core/Domain 的强制依赖。ASP.NET Core 异常处理器将 `AtriumValidationException` 映射为统一 400 envelope；验证消息必须是安全、面向用户的内容，验证失败不得静默忽略或转换成成功响应。
 
 ### 5.7 ABP 对照表
 
-"参考 ABP"落到具体模块上是什么：先看下面这些页面与开源源码（OSS 模块源码在 `github.com/abpframework/abp`，Pro 模块只能看文档），再定 Spark 的接口。命名一律 `Spark.*`，**不引用任何 ABP NuGet 包**（见 §1"明确不做"）。
+"参考 ABP"落到具体模块上是什么：先看下面这些页面与开源源码（OSS 模块源码在 `github.com/abpframework/abp`，Pro 模块只能看文档），再定 Atrium 的接口。命名一律 `Atrium.*`，**不引用任何 ABP NuGet 包**（见 §1"明确不做"）。
 
-| Spark 模块 | ABP 参考（docs/latest 下路径） | 借什么 | 明确不借 / 差异 |
+| Atrium 模块 | ABP 参考（docs/latest 下路径） | 借什么 | 明确不借 / 差异 |
 | --- | --- | --- | --- |
-| `Spark.Core`（模块化） | `framework/architecture/modularity/basics` | 模块声明、依赖图拓扑、Pre/Post 配置与初始化阶段 | 不借 `IocManager` 抽象层，直接用 Microsoft DI |
+| `Atrium.Core`（模块化） | `framework/architecture/modularity/basics` | 模块声明、依赖图拓扑、Pre/Post 配置与初始化阶段 | 不借 `IocManager` 抽象层，直接用 Microsoft DI |
 | 约定注册（§3.4） | `framework/fundamentals/dependency-injection` | `TryAdd` 语义、开放泛型默认仓储、"显式注册优先" | 不做全 AppDomain 扫描；扫描根由宿主限定，AOT 才可预测 |
-| `Spark.AspNetCore`（envelope/异常） | `framework/fundamentals/exception-handling` | 错误码目录、状态映射、"是否把细节给客户端"的开关语义 | 不引 ABP 异常中间件；错误码目录自建 |
-| `Spark.AspNetCore.HttpApi` | `framework/api-development/auto-controllers`、`api-development/versioning` | 约定路由与动词推断、版本来源与弃用策略 | ABP 走 MVC Controller feature provider；本框架编译期生成 Minimal API endpoint |
-| `Spark.Uow` / `Spark.QuickSql` | `framework/architecture/domain-driven-design/unit-of-work` | 作用域、事务传播、失败不掩盖原始异常 | ABP 建在 EF Core 上；QuickSql 是 session-pinned 事务，跨 async 帧语义不同 |
-| `Spark.Data`（过滤/软删/种子） | `framework/infrastructure/data-filtering`、`framework/infrastructure/data-seeding` | 过滤器与软删契约、种子幂等与"只跑一次"的区分 | 租户过滤器 mandatory、不可禁用（ABP 的 MultiTenancy 过滤可关） |
-| `Spark.Security` | `framework/fundamentals/current-user` | 只读已认证 identity 的纪律 | 不引 ABP Security 包，`ICurrentUser` 不查用户库 |
-| `Spark.Authorization[.Abstractions]` | `framework/fundamentals/authorization`、`authorization/resource-based-authorization`、`modules/permission-management` | 权限定义/分组/层级、policy provider、值 provider 分档、资源级授权 | 不做 feature/edition；管理员绕过必须显式且留审计事件 |
-| `Spark.MultiTenancy[.Abstractions]` | `framework/architecture/multi-tenancy`、`modules/tenant-management` | 解析优先级、成员校验、共享库/独立库混合策略 | 不借 ABP 租户 Features 系统 |
-| `Spark.Identity` | `modules/identity`、`modules/account` | 用户/角色/授予/锁定/安全戳的字段与状态机 | **不依赖 ASP.NET Core Identity**（ABP 依赖）；散列用 PBKDF2 |
-| `Spark.Authentication.Jwt` | `modules/openiddict`、`modules/identity-server`（仅对照） | token 生命周期与撤销思路 | 不做完整 OAuth Authorization Server，不引 OpenIddict |
-| `Spark.EventBus.Abstractions` / `.Local` | `framework/infrastructure/event-bus/local` | 本地事件订阅注册、失败传播、与 UoW 的时序关系 | 分布式总线属 Phase 5；集成事件走 Outbox |
-| `Spark.EventBus.RabbitMq` / Outbox | `framework/infrastructure/event-bus/distributed`、`event-bus/distributed/rabbitmq` | topology、retry/DLQ、幂等消费思路 | at-least-once + Inbox 去重，不宣称 exactly-once |
-| `Spark.AuditLogging` | `framework/infrastructure/audit-logging`、`modules/audit-logging` | 四层审计对象、contributor、参数级 `[DisableAuditing]` 屏蔽 | 三点差异见 §11.1.1（响应体、同事务、失败抛出） |
-| `Spark.Settings` | `framework/infrastructure/settings`、`modules/setting-management` | 定义元数据、provider 链、覆盖顺序、敏感项处理 | 不替代 Host 配置与 secret 管理（§11.2） |
-| `Spark.Caching[.QuickRedis]` | `framework/fundamentals/caching`、`fundamentals/caching/redis` | key 命名 / TTL / 版本失效约定、Redis 序列化边界 | 不用 `IDistributedCache` 抽象层；`ISparkCache` 直接含 hash/set/zset |
-| `Spark.BackgroundJobs.QuickJob` | `framework/infrastructure/background-jobs` | job 记录、lease/重试/并发门语义 | 调度器用 QuickJob；持久 store 自研，RabbitMQ 不当 job store |
-| `Spark.BlobStoring[.*]` | `framework/infrastructure/blob-storing`（memory/file-system/database/minio/aliyun 各页） | 容器抽象、provider 能力声明、签名 URL 与私有桶纪律 | 不引 ABP provider 包；MinIO 与 OSS 各写各的，不共享未验证的签名假设 |
-| `Spark.Sms[.Aliyun]` | `framework/infrastructure/sms-sending` | provider 契约与实现分离、发送状态与回执处理 | 阿里云 provider 自研；号码/验证码脱敏 |
-| `Spark.AspNetCore.SignalR` | `framework/real-time/signalr` | 连接鉴权、服务端生成 group key | 不假设 QuickRedis 可直接当 backplane |
-| 可观测性（§12.3） | `framework/fundamentals/logging`、`infrastructure/correlation-id`、`fundamentals/timing` | correlation id 贯穿、时钟抽象要解决的问题 | 直接用 BCL `TimeProvider` 与 `Microsoft.Extensions.Logging`，不建 `Spark.Logging` / `IClock` |
+| `Atrium.AspNetCore`（envelope/异常） | `framework/fundamentals/exception-handling` | 错误码目录、状态映射、"是否把细节给客户端"的开关语义 | 不引 ABP 异常中间件；错误码目录自建 |
+| `Atrium.AspNetCore.HttpApi` | `framework/api-development/auto-controllers`、`api-development/versioning` | 约定路由与动词推断、版本来源与弃用策略 | ABP 走 MVC Controller feature provider；本框架编译期生成 Minimal API endpoint |
+| `Atrium.Uow` / `Atrium.QuickSql` | `framework/architecture/domain-driven-design/unit-of-work` | 作用域、事务传播、失败不掩盖原始异常 | ABP 建在 EF Core 上；QuickSql 是 session-pinned 事务，跨 async 帧语义不同 |
+| `Atrium.Data`（过滤/软删/种子） | `framework/infrastructure/data-filtering`、`framework/infrastructure/data-seeding` | 过滤器与软删契约、种子幂等与"只跑一次"的区分 | 租户过滤器 mandatory、不可禁用（ABP 的 MultiTenancy 过滤可关） |
+| `Atrium.Security` | `framework/fundamentals/current-user` | 只读已认证 identity 的纪律 | 不引 ABP Security 包，`ICurrentUser` 不查用户库 |
+| `Atrium.Authorization[.Abstractions]` | `framework/fundamentals/authorization`、`authorization/resource-based-authorization`、`modules/permission-management` | 权限定义/分组/层级、policy provider、值 provider 分档、资源级授权 | 不做 feature/edition；管理员绕过必须显式且留审计事件 |
+| `Atrium.MultiTenancy[.Abstractions]` | `framework/architecture/multi-tenancy`、`modules/tenant-management` | 解析优先级、成员校验、共享库/独立库混合策略 | 不借 ABP 租户 Features 系统 |
+| `Atrium.Identity` | `modules/identity`、`modules/account` | 用户/角色/授予/锁定/安全戳的字段与状态机 | **不依赖 ASP.NET Core Identity**（ABP 依赖）；散列用 PBKDF2 |
+| `Atrium.Authentication.Jwt` | `modules/openiddict`、`modules/identity-server`（仅对照） | token 生命周期与撤销思路 | 不做完整 OAuth Authorization Server，不引 OpenIddict |
+| `Atrium.EventBus.Abstractions` / `.Local` | `framework/infrastructure/event-bus/local` | 本地事件订阅注册、失败传播、与 UoW 的时序关系 | 分布式总线属 Phase 5；集成事件走 Outbox |
+| `Atrium.EventBus.RabbitMq` / Outbox | `framework/infrastructure/event-bus/distributed`、`event-bus/distributed/rabbitmq` | topology、retry/DLQ、幂等消费思路 | at-least-once + Inbox 去重，不宣称 exactly-once |
+| `Atrium.AuditLogging` | `framework/infrastructure/audit-logging`、`modules/audit-logging` | 四层审计对象、contributor、参数级 `[DisableAuditing]` 屏蔽 | 三点差异见 §11.1.1（响应体、同事务、失败抛出） |
+| `Atrium.Settings` | `framework/infrastructure/settings`、`modules/setting-management` | 定义元数据、provider 链、覆盖顺序、敏感项处理 | 不替代 Host 配置与 secret 管理（§11.2） |
+| `Atrium.Caching[.QuickRedis]` | `framework/fundamentals/caching`、`fundamentals/caching/redis` | key 命名 / TTL / 版本失效约定、Redis 序列化边界 | 不用 `IDistributedCache` 抽象层；`IAtriumCache` 直接含 hash/set/zset |
+| `Atrium.BackgroundJobs.QuickJob` | `framework/infrastructure/background-jobs` | job 记录、lease/重试/并发门语义 | 调度器用 QuickJob；持久 store 自研，RabbitMQ 不当 job store |
+| `Atrium.BlobStoring[.*]` | `framework/infrastructure/blob-storing`（memory/file-system/database/minio/aliyun 各页） | 容器抽象、provider 能力声明、签名 URL 与私有桶纪律 | 不引 ABP provider 包；MinIO 与 OSS 各写各的，不共享未验证的签名假设 |
+| `Atrium.Sms[.Aliyun]` | `framework/infrastructure/sms-sending` | provider 契约与实现分离、发送状态与回执处理 | 阿里云 provider 自研；号码/验证码脱敏 |
+| `Atrium.AspNetCore.SignalR` | `framework/real-time/signalr` | 连接鉴权、服务端生成 group key | 不假设 QuickRedis 可直接当 backplane |
+| 可观测性（§12.3） | `framework/fundamentals/logging`、`infrastructure/correlation-id`、`fundamentals/timing` | correlation id 贯穿、时钟抽象要解决的问题 | 直接用 BCL `TimeProvider` 与 `Microsoft.Extensions.Logging`，不建 `Atrium.Logging` / `IClock` |
 
 对照时的三条纪律：
 
 1. **借语义不借形状**：ABP 的接口名和类名不搬，只对齐"它解决什么问题、边界在哪、失败怎么表现"。
-2. **栈不同就重做决策**：EF Core、ASP.NET Core Identity、`IDistributedCache`、MVC 这几处 ABP 的前提在 Spark 不成立，照抄等于把不适用的假设一起搬进来。
+2. **栈不同就重做决策**：EF Core、ASP.NET Core Identity、`IDistributedCache`、MVC 这几处 ABP 的前提在 Atrium 不成立，照抄等于把不适用的假设一起搬进来。
 3. **差异写进文档**：与 ABP 不同的地方必须在对应小节留下原因，否则下一次会被当成"抄漏了"再改回去。
 
 ## 6. 动态 API 与 HTTP 管线
@@ -512,21 +512,21 @@ public override void ConfigureServices(SparkModuleContext context)
 
 框架的“动态 API”定义为：符合约定的应用服务方法不需要手写 Controller，由编译器生成 Minimal API endpoint 映射代码。不是使用运行时 `Reflection.Emit` 动态造 Controller。
 
-源生成器扫描当前编译中的 `IApplicationService` 契约。首版通过 `[SparkRoute("GET", "/api/users/{id}")]` 声明路由，并生成按 consumer 程序集名区分的 Minimal API 扩展（例如 `Acme.Shop.Orders.HttpApi` 生成 `MapAcmeShopOrdersHttpApiApplicationEndpoints()`），避免不同模块程序集生成同名扩展：
+源生成器扫描当前编译中的 `IApplicationService` 契约。首版通过 `[AtriumRoute("GET", "/api/users/{id}")]` 声明路由，并生成按 consumer 程序集名区分的 Minimal API 扩展（例如 `Acme.Shop.Orders.HttpApi` 生成 `MapAcmeShopOrdersHttpApiApplicationEndpoints()`），避免不同模块程序集生成同名扩展：
 
 - 显式 HTTP 方法和 route template、endpoint 名称及 `MapMethods` 注册代码。
 - 用 `[FromRoute]`、`[FromQuery]`、`[FromBody]`、`[FromServices]` 标注参数绑定；未标注的参数（除 `CancellationToken` 外）会产生编译诊断。route placeholder 必须与 route 参数匹配，Body 参数最多一个；参数的编译期默认值会保留到生成的 handler。
-- 生成 handler 在调用应用服务前通过 `ISparkValidationService<T>` 验证 route/query/body 输入，跳过服务依赖和 `CancellationToken`；验证错误走统一 400 envelope。
-- `Task`、`Task<T>`、`ValueTask`、`ValueTask<T>` 返回值；普通结果包装为统一 envelope，`SparkResult<T>` 通过 `ToApiResult` 保留失败 HTTP status。
+- 生成 handler 在调用应用服务前通过 `IAtriumValidationService<T>` 验证 route/query/body 输入，跳过服务依赖和 `CancellationToken`；验证错误走统一 400 envelope。
+- `Task`、`Task<T>`、`ValueTask`、`ValueTask<T>` 返回值；普通结果包装为统一 envelope，`AtriumResult<T>` 通过 `ToApiResult` 保留失败 HTTP status。
 - 方法上的 `AuthorizeAttribute` / `AllowAnonymousAttribute` 元数据；Host 仍需配置并启用标准 ASP.NET Core Authorization middleware。
-- 方法上的 `[SparkPayloadProtection]` 元数据；生成器要求恰好一个 `[FromBody]` 参数，否则报告 `SPARKAPI004`。Host 可选择性启用对应中间件。
+- 方法上的 `[AtriumPayloadProtection]` 元数据；生成器要求恰好一个 `[FromBody]` 参数，否则报告 `ATRIUMAPI004`。Host 可选择性启用对应中间件。
 - 编译期检查重复 HTTP method/route、无法绑定参数、非法 service method，并给出诊断。
 
-服务实现仍由业务模块显式注册到 DI；生成器只暴露接口 endpoint，不自动实例化或注册业务实现。每个包含应用服务契约的 consumer compilation 单独生成扩展，Host 显式映射各业务模块生成的方法；首版只扫描接口上直接声明的路由方法，不做运行时程序集扫描。生成的 endpoint 提供默认服务 tag、envelope 成功/错误响应 metadata，以及 `[SparkApiOperation]` 自定义 tag、summary 和 description。`MapGroup` 约定和版本管理仍待实现。
+服务实现仍由业务模块显式注册到 DI；生成器只暴露接口 endpoint，不自动实例化或注册业务实现。每个包含应用服务契约的 consumer compilation 单独生成扩展，Host 显式映射各业务模块生成的方法；首版只扫描接口上直接声明的路由方法，不做运行时程序集扫描。生成的 endpoint 提供默认服务 tag、envelope 成功/错误响应 metadata，以及 `[AtriumApiOperation]` 自定义 tag、summary 和 description。`MapGroup` 约定和版本管理仍待实现。
 
 端点路由优先通过显式属性声明；约定可以做快捷方式，但遇到歧义须在编译期报诊断。生成器不生成实体/DTO 反序列化器的替代品，不假定所有方法都支持 AOT。
 
-API 版本解析和 endpoint metadata 归 `Spark.AspNetCore.HttpApi`；首个公开 API 发布前必须选择 URL segment、header 等版本来源并定义兼容/弃用策略。暂不为单一版本策略单独拆 API versioning 包。
+API 版本解析和 endpoint metadata 归 `Atrium.AspNetCore.HttpApi`；首个公开 API 发布前必须选择 URL segment、header 等版本来源并定义兼容/弃用策略。暂不为单一版本策略单独拆 API versioning 包。
 
 ### 6.2 请求管线建议顺序
 
@@ -538,14 +538,14 @@ Forwarded headers / request limits
 → tenant resolution and validation
 → authorization (permission policy)
 → ASP.NET Core rate limiter
-→ optional SparkPayloadProtection
-→ optional Spark idempotency replay
-→ inner Spark exception/envelope handler
+→ optional AtriumPayloadProtection
+→ optional Atrium idempotency replay
+→ inner Atrium exception/envelope handler
 → generated endpoint + request DTO validation + scoped UoW
 → response mapping
 ```
 
-按此顺序配置 `UseSparkRateLimiter()`（必须在 routing 后；使用主体 partition 时应在 authentication 后）、`UseSparkTenantResolution()`、`UseSparkPayloadProtection()`、`UseSparkIdempotency()` 和内层 `UseSparkExceptionHandler()`。租户解析排在认证之后：令牌中的 tenant claim 只有在 principal 通过认证后才可信，客户端自选租户的成员校验同样需要已认证主体，放在认证前等于让未验证请求挑选数据边界。载荷保护先解密，使幂等摘要基于解密后的请求，并在响应回程加密已缓存的明文 envelope。内层异常处理器应位于幂等 middleware 内部，使 endpoint 的验证/业务错误也可重放；可在 routing 前另注册外层异常处理器，覆盖前置管线及幂等 provider 错误。认证/授权短路响应仍不加密。租户解析不信任任意请求头：只有 `DomainMappings` 里的受信域名可直接决定租户，header/query 候选必须先通过成员校验；被拒绝的候选返回 403，不会退回 host 作用域而扩大可见范围。
+按此顺序配置 `UseAtriumRateLimiter()`（必须在 routing 后；使用主体 partition 时应在 authentication 后）、`UseAtriumTenantResolution()`、`UseAtriumPayloadProtection()`、`UseAtriumIdempotency()` 和内层 `UseAtriumExceptionHandler()`。租户解析排在认证之后：令牌中的 tenant claim 只有在 principal 通过认证后才可信，客户端自选租户的成员校验同样需要已认证主体，放在认证前等于让未验证请求挑选数据边界。载荷保护先解密，使幂等摘要基于解密后的请求，并在响应回程加密已缓存的明文 envelope。内层异常处理器应位于幂等 middleware 内部，使 endpoint 的验证/业务错误也可重放；可在 routing 前另注册外层异常处理器，覆盖前置管线及幂等 provider 错误。认证/授权短路响应仍不加密。租户解析不信任任意请求头：只有 `DomainMappings` 里的受信域名可直接决定租户，header/query 候选必须先通过成员校验；被拒绝的候选返回 403，不会退回 host 作用域而扩大可见范围。
 
 ### 6.3 统一响应与异常
 
@@ -565,24 +565,24 @@ Forwarded headers / request limits
 
 HTTP status 仍需真实表达成功、未认证、无权、资源不存在、冲突、限流、服务不可用等语义；envelope 不可被用来把所有失败伪装成 200。OpenAPI 对 envelope 和错误结果提供一致 schema。
 
-`Spark.AspNetCore` 提供 `SparkApiEnvelope<T>`、`SparkResult<T>.ToApiResult(...)`、`SparkApiResponseWriter` 和 `SparkExceptionHandler`。`SparkHttpException` 可明确指定安全的 4xx/5xx 错误映射；验证失败和可识别的坏请求映射为 400/相应客户端状态，未知异常记录完整服务端日志但仅返回通用 500 和 trace ID。错误 writer 会清除已有响应并添加 `Cache-Control: no-store`。业务结果默认失败映射为 400，可显式指定 4xx/5xx；Host 需注册 `SparkAspNetCoreModule` 并调用 `UseSparkExceptionHandler()`。
+`Atrium.AspNetCore` 提供 `AtriumApiEnvelope<T>`、`AtriumResult<T>.ToApiResult(...)`、`AtriumApiResponseWriter` 和 `AtriumExceptionHandler`。`AtriumHttpException` 可明确指定安全的 4xx/5xx 错误映射；验证失败和可识别的坏请求映射为 400/相应客户端状态，未知异常记录完整服务端日志但仅返回通用 500 和 trace ID。错误 writer 会清除已有响应并添加 `Cache-Control: no-store`。业务结果默认失败映射为 400，可显式指定 4xx/5xx；Host 需注册 `AtriumAspNetCoreModule` 并调用 `UseAtriumExceptionHandler()`。
 
 ### 6.4 OpenAPI 与 Scalar
 
-`Spark.AspNetCore.Scalar` 基于 ASP.NET Core 原生 `Microsoft.AspNetCore.OpenApi` 生成器和 `Scalar.AspNetCore` UI，不引入 Swashbuckle 或 Swagger UI。Host 调用 `AddSparkOpenApi()` 注册共享文档，并在映射完各模块 endpoint 后调用 `MapSparkOpenApi()` 暴露 JSON 文档和 Scalar 页面；默认文档名为 `v1`，默认路径为 `/openapi/{documentName}.json` 和 `/scalar`。该实现聚合同一 Host endpoint datasource 中所有已映射模块的 endpoints。Host 可按环境有条件映射文档端点，生产默认不应无意开放 API schema。
+`Atrium.AspNetCore.Scalar` 基于 ASP.NET Core 原生 `Microsoft.AspNetCore.OpenApi` 生成器和 `Scalar.AspNetCore` UI，不引入 Swashbuckle 或 Swagger UI。Host 调用 `AddAtriumOpenApi()` 注册共享文档，并在映射完各模块 endpoint 后调用 `MapAtriumOpenApi()` 暴露 JSON 文档和 Scalar 页面；默认文档名为 `v1`，默认路径为 `/openapi/{documentName}.json` 和 `/scalar`。该实现聚合同一 Host endpoint datasource 中所有已映射模块的 endpoints。Host 可按环境有条件映射文档端点，生产默认不应无意开放 API schema。
 
-动态 API 自动生成 tag、统一 envelope 的 200/400/500 response metadata；有授权要求的 endpoint 另标注 401/403。`[SparkRateLimit]` 会补充 429 metadata，`[SparkIdempotent]` 会补充 409/413/503 metadata。业务契约可用 `[SparkApiOperation("Users", "Create a user", Description = "...")]` 定义稳定 tag、summary 和详细说明；没有显式 tag 时按应用服务接口名推导。输入 DTO schema 由 Minimal API 的 `[FromBody]` 参数推导。模块可通过 `AddSparkOpenApiDocumentTransformer<TTransformer>()` 向共享文档贡献安全方案、公共说明、版本信息等文档转换逻辑；认证模块应负责注册与其实际认证方案一致的 security scheme，不能只在 Scalar UI 中预填 token。分页等业务响应需由 operation metadata/模块 transformer 显式补充，不能从通用 envelope 自动猜测。
+动态 API 自动生成 tag、统一 envelope 的 200/400/500 response metadata；有授权要求的 endpoint 另标注 401/403。`[AtriumRateLimit]` 会补充 429 metadata，`[AtriumIdempotent]` 会补充 409/413/503 metadata。业务契约可用 `[AtriumApiOperation("Users", "Create a user", Description = "...")]` 定义稳定 tag、summary 和详细说明；没有显式 tag 时按应用服务接口名推导。输入 DTO schema 由 Minimal API 的 `[FromBody]` 参数推导。模块可通过 `AddAtriumOpenApiDocumentTransformer<TTransformer>()` 向共享文档贡献安全方案、公共说明、版本信息等文档转换逻辑；认证模块应负责注册与其实际认证方案一致的 security scheme，不能只在 Scalar UI 中预填 token。分页等业务响应需由 operation metadata/模块 transformer 显式补充，不能从通用 envelope 自动猜测。
 
 ```csharp
-builder.Services.AddSparkOpenApi();
-builder.Services.AddSparkOpenApiDocumentTransformer<OrdersOpenApiTransformer>();
+builder.Services.AddAtriumOpenApi();
+builder.Services.AddAtriumOpenApiDocumentTransformer<OrdersOpenApiTransformer>();
 
 var app = builder.Build();
 app.MapOrdersApplicationEndpoints();
 app.MapInventoryApplicationEndpoints();
 if (app.Environment.IsDevelopment())
 {
-    app.MapSparkOpenApi(title: "Acme API");
+    app.MapAtriumOpenApi(title: "Acme API");
 }
 ```
 
@@ -590,19 +590,19 @@ if (app.Environment.IsDevelopment())
 
 ### 6.5 参数与响应加解密
 
-`Spark.AspNetCore.Crypto` 是本框架自有、可选的应用层载荷保护模块；它不是 TLS 的替代品，也不默认加密所有路由。Host 在应用服务方法上添加 `[SparkPayloadProtection]`，并调用 `AddSparkPayloadProtection()`、注册密钥提供器和重放存储，再按 §6.2 的次序调用 `UseSparkPayloadProtection()`。
+`Atrium.AspNetCore.Crypto` 是本框架自有、可选的应用层载荷保护模块；它不是 TLS 的替代品，也不默认加密所有路由。Host 在应用服务方法上添加 `[AtriumPayloadProtection]`，并调用 `AddAtriumPayloadProtection()`、注册密钥提供器和重放存储，再按 §6.2 的次序调用 `UseAtriumPayloadProtection()`。
 
 - 先定义威胁模型：只有当 TLS 终止点/中间代理不在完整信任边界内，或业务协议明确要求端到端载荷保护时，才启用应用层加密；生产环境仍强制 HTTPS。
 - v1 范围限定为 `application/json` request body 与统一 response envelope。Route、query string、普通 header、HTTP status 和协议元数据仍可见；敏感值不得放入 URL。文件流/多段上传与 SignalR payload 不自动进入此机制。
-- 使用 AES-GCM（12-byte nonce、16-byte tag）和版本 1 JSON envelope：`version`、`keyId`、32 个十六进制字符形式的 `requestId`（GUID `N` 格式）、Unix 秒 `issuedAt`、Base64 `nonce` / `ciphertext` / `tag`。请求 AAD 为 UTF-8 的换行分隔字段：`spark-payload`、版本、`request`、大写 HTTP method、原始 escaped path-and-query、key ID、request ID、issuedAt、`0`；响应使用 `response` 和实际 HTTP status。客户端必须使用与服务端完全一致的 path-and-query 字符串。
-- Host 提供 `ISparkPayloadKeyProvider`，返回 16/24/32-byte AES key；框架不内置密钥、密钥交换、KMS 或客户端 SDK。未知 key 拒绝请求；提供器/存储遇到暂时故障应抛出 `SparkPayloadProtectionUnavailableException`，中间件 fail-closed 并返回 503。生产环境必须通过受保护配置注入密钥并设计轮换/短期重叠。
-- AEAD 防篡改不等于防重放。默认容许时钟偏差为两分钟；请求按 `keyId:requestId` 在成功解密后，通过 Host 提供的 `ISparkPayloadReplayStore` 原子登记至接受窗口结束。多实例部署必须使用共享、原子且具 TTL 的存储；没有可靠实现不得启用该功能。
+- 使用 AES-GCM（12-byte nonce、16-byte tag）和版本 1 JSON envelope：`version`、`keyId`、32 个十六进制字符形式的 `requestId`（GUID `N` 格式）、Unix 秒 `issuedAt`、Base64 `nonce` / `ciphertext` / `tag`。请求 AAD 为 UTF-8 的换行分隔字段：`atrium-payload`、版本、`request`、大写 HTTP method、原始 escaped path-and-query、key ID、request ID、issuedAt、`0`；响应使用 `response` 和实际 HTTP status。客户端必须使用与服务端完全一致的 path-and-query 字符串。
+- Host 提供 `IAtriumPayloadKeyProvider`，返回 16/24/32-byte AES key；框架不内置密钥、密钥交换、KMS 或客户端 SDK。未知 key 拒绝请求；提供器/存储遇到暂时故障应抛出 `AtriumPayloadProtectionUnavailableException`，中间件 fail-closed 并返回 503。生产环境必须通过受保护配置注入密钥并设计轮换/短期重叠。
+- AEAD 防篡改不等于防重放。默认容许时钟偏差为两分钟；请求按 `keyId:requestId` 在成功解密后，通过 Host 提供的 `IAtriumPayloadReplayStore` 原子登记至接受窗口结束。多实例部署必须使用共享、原子且具 TTL 的存储；没有可靠实现不得启用该功能。
 - 密文载荷默认上限 1 MiB（可配置至 16 MiB）；请求 envelope 的 wire size 另受限。解密失败/过期/重放返回未加密 400，超限返回 413，provider 故障返回 503；认证/授权短路响应保持未加密。标记 endpoint 的成功和业务错误 JSON envelope 均加密；204/205/304 不带响应体，401/403 响应保持原样。
 - 中间件会清理临时请求明文、响应明文缓冲和复制的密钥；不得记录请求/响应内容、密钥或 token。该机制没有内置密钥协商，也不隐藏路由、query、header 或 status，客户端需以受控协议实现配套互操作。
 
 ### 6.6 Localization
 
-`Spark.Localization` 定义命名资源、文化信息、资源查找和 fallback 规则，资源首选随模块程序集内嵌的 JSON 文件；业务模块各自维护资源，公共错误码/验证消息通过共享资源提供。`Spark.AspNetCore` 接入 ASP.NET Core request-localization 管线：
+`Atrium.Localization` 定义命名资源、文化信息、资源查找和 fallback 规则，资源首选随模块程序集内嵌的 JSON 文件；业务模块各自维护资源，公共错误码/验证消息通过共享资源提供。`Atrium.AspNetCore` 接入 ASP.NET Core request-localization 管线：
 
 - 仅允许配置中声明的 culture；根据明确配置的来源（如 `Accept-Language`，可选 cookie）选择文化，无法匹配时按 tenant 默认文化、应用默认文化依次回退。
 - 验证错误和全局异常响应保留稳定的 machine-readable error code，并按当前请求文化生成展示消息；不要让客户端依赖本地化文案判断业务状态。
@@ -610,14 +610,14 @@ if (app.Environment.IsDevelopment())
 
 ### 6.7 请求限流与幂等
 
-`Spark.AspNetCore` 基于 ASP.NET Core 限流能力提供可声明的 endpoint policy，不自行实现计数算法：
+`Atrium.AspNetCore` 基于 ASP.NET Core 限流能力提供可声明的 endpoint policy，不自行实现计数算法：
 
 - 匿名请求可按来源地址和 endpoint 做粗粒度保护；认证后按用户/租户/endpoint 应用配额。租户维度只能使用已解析并验证的 `ICurrentTenant`，不能信任客户端任意提交的 tenant key。
-- 通过 `AddSparkRateLimiting(...)` 注册 ASP.NET Core 原生策略，或用 `AddSparkFixedWindowRateLimitPolicy(...)` 快速注册 fixed-window；应用服务方法使用 `[SparkRateLimit("policy-name")]` 生成 endpoint policy metadata，并在 routing 后调用 `UseSparkRateLimiter()`。拒绝响应使用标准 envelope、HTTP 429 和 limiter 提供的 `Retry-After`。登录、refresh token、短信验证码和高成本查询应使用互相独立的策略。
+- 通过 `AddAtriumRateLimiting(...)` 注册 ASP.NET Core 原生策略，或用 `AddAtriumFixedWindowRateLimitPolicy(...)` 快速注册 fixed-window；应用服务方法使用 `[AtriumRateLimit("policy-name")]` 生成 endpoint policy metadata，并在 routing 后调用 `UseAtriumRateLimiter()`。拒绝响应使用标准 envelope、HTTP 429 和 limiter 提供的 `Retry-After`。登录、refresh token、短信验证码和高成本查询应使用互相独立的策略。
 - 仅使用经验证的身份/tenant context 或受信任的来源地址构造 partition key；不要直接采用客户端 tenant header。避免无界高基数 key。ASP.NET Core 默认 limiter 是单进程协调，不等于集群全局配额；多实例全局限制仍需显式选择共享协调实现并定义故障策略。
-- `[SparkIdempotent]` 仅为选定写 endpoint 启用 `Idempotency-Key`。Host 必须调用 `AddSparkIdempotency()`，并注册 `ISparkIdempotencyStore` 与 `ISparkIdempotencyPartitionResolver`；缺失 key 返回 400、处理中或同 key 不同请求返回 409、store 故障 fail-closed 返回 503。partition resolver 必须使用已认证主体/已验证 tenant 等受信任 scope；store 要原子比较 SHA-256 请求摘要并获取 key。摘要绑定 method、Host、escaped path/query、Content-Type、Accept/Accept-Encoding/Accept-Language/Content-Encoding 与有界请求 body；默认请求/响应 body 上限各 1 MiB，配置上限各 64 MiB。响应快照重放 status、body、Content-Type 及有限的安全 header；不支持 `Set-Cookie` 响应。
+- `[AtriumIdempotent]` 仅为选定写 endpoint 启用 `Idempotency-Key`。Host 必须调用 `AddAtriumIdempotency()`，并注册 `IAtriumIdempotencyStore` 与 `IAtriumIdempotencyPartitionResolver`；缺失 key 返回 400、处理中或同 key 不同请求返回 409、store 故障 fail-closed 返回 503。partition resolver 必须使用已认证主体/已验证 tenant 等受信任 scope；store 要原子比较 SHA-256 请求摘要并获取 key。摘要绑定 method、Host、escaped path/query、Content-Type、Accept/Accept-Encoding/Accept-Language/Content-Encoding 与有界请求 body；默认请求/响应 body 上限各 1 MiB，配置上限各 64 MiB。响应快照重放 status、body、Content-Type 及有限的安全 header；不支持 `Set-Cookie` 响应。
 - store 的完成记录必须与业务写入处于同一个数据库事务，避免“业务已写但未记录幂等键”。不提供内存成功回退，也不能把自定义 store 宣称为跨消息代理的 exactly-once 保证。获取后发生不确定错误时该 key 保持处理中直至 provider 的保留期限到期，降低重复执行风险；保留期过后同一 key 可再次执行。
-- 持久化契约位于 `Spark.Idempotency`，provider 位于 `Spark.Idempotency.QuickSql`。当请求中注册了 `Spark.Uow` 适配器时，idempotency middleware 在成功获取 key 后打开外层工作单元：endpoint 通过 `ISparkUnitOfWorkManager.Current` 登记业务 context，store 的 `CompleteAsync` 登记完成记录，middleware 统一提交；异常、响应超限或提交失败时回滚，key 留在 in-progress 直到保留期到期。没有 UoW 适配器时仍使用存储自身的事务语义，但不承诺与业务写入同事务。获取 key 使用主键插入或带 lease 条件的更新，不做长时间持有事务。
+- 持久化契约位于 `Atrium.Idempotency`，provider 位于 `Atrium.Idempotency.QuickSql`。当请求中注册了 `Atrium.Uow` 适配器时，idempotency middleware 在成功获取 key 后打开外层工作单元：endpoint 通过 `IAtriumUnitOfWorkManager.Current` 登记业务 context，store 的 `CompleteAsync` 登记完成记录，middleware 统一提交；异常、响应超限或提交失败时回滚，key 留在 in-progress 直到保留期到期。没有 UoW 适配器时仍使用存储自身的事务语义，但不承诺与业务写入同事务。获取 key 使用主键插入或带 lease 条件的更新，不做长时间持有事务。
 
 ## 7. 自定义 JWT 认证与权限授权
 
@@ -632,25 +632,25 @@ if (app.Environment.IsDevelopment())
 
 当前用户上下文的归属与数据来源分开定义：
 
-- `Spark.Security` 提供 `ICurrentUser` 与 `SparkSecurityModule`，以匿名身份作为安全默认值；契约暴露稳定 `Id`、`UserName`、认证状态及角色/声明查询，不负责查询用户数据库。
-- `SparkAspNetCoreModule` 将当前用户实现替换为 scoped `HttpContextCurrentUser`，只读取当前 `ClaimsPrincipal` 中通过认证的 identities；未认证 identity 上的 claims 及任意 request header 不会成为可信用户 ID。JWT Bearer 验证成功后 principal 才可信。
-- 用户档案（显示名、邮箱、状态等）和用户/角色的权威记录归 `Spark.Identity`；确需最新档案时通过 Identity/Application 查询，不把所有档案字段塞入 JWT 或每次解析 `ICurrentUser` 时隐式查库。
-- `ICurrentTenant` 独立归 `Spark.MultiTenancy`；tenant claim 可作为租户选择/一致性校验输入，但最终租户仍由已验证的租户解析流程确定。
-- 后台 job/消息没有 `HttpContext`：`Spark.Security` 的 `SparkExecutionPrincipal` / `ISparkExecutionContext` 承载显式主体，`Spark.Authorization` 的 `ISparkExecutionScope` 让 job/consumer/seed 在同一执行流中声明主体与租户，并在退出时恢复原值。未声明主体时当前用户为匿名并 fail closed，不会沿用上一个请求或入队者的 ambient user；指定租户时会通过 `ITenantStore` 验证租户存在且启用。HTTP 请求优先使用已认证 identity，无已认证 identity 时回退到显式执行主体，任何请求头都不能声明主体。
+- `Atrium.Security` 提供 `ICurrentUser` 与 `AtriumSecurityModule`，以匿名身份作为安全默认值；契约暴露稳定 `Id`、`UserName`、认证状态及角色/声明查询，不负责查询用户数据库。
+- `AtriumAspNetCoreModule` 将当前用户实现替换为 scoped `HttpContextCurrentUser`，只读取当前 `ClaimsPrincipal` 中通过认证的 identities；未认证 identity 上的 claims 及任意 request header 不会成为可信用户 ID。JWT Bearer 验证成功后 principal 才可信。
+- 用户档案（显示名、邮箱、状态等）和用户/角色的权威记录归 `Atrium.Identity`；确需最新档案时通过 Identity/Application 查询，不把所有档案字段塞入 JWT 或每次解析 `ICurrentUser` 时隐式查库。
+- `ICurrentTenant` 独立归 `Atrium.MultiTenancy`；tenant claim 可作为租户选择/一致性校验输入，但最终租户仍由已验证的租户解析流程确定。
+- 后台 job/消息没有 `HttpContext`：`Atrium.Security` 的 `AtriumExecutionPrincipal` / `IAtriumExecutionContext` 承载显式主体，`Atrium.Authorization` 的 `IAtriumExecutionScope` 让 job/consumer/seed 在同一执行流中声明主体与租户，并在退出时恢复原值。未声明主体时当前用户为匿名并 fail closed，不会沿用上一个请求或入队者的 ambient user；指定租户时会通过 `ITenantStore` 验证租户存在且启用。HTTP 请求优先使用已认证 identity，无已认证 identity 时回退到显式执行主体，任何请求头都不能声明主体。
 
-当前实现中，账号数据由 `Spark.Identity` 的 QuickSql 表承载：`SparkUser` / `SparkRole` / `SparkUserRole` / `SparkPermissionGrant` / `SparkRefreshToken`，主键由 QuickId 雪花分配（`ISparkIdGenerator` 契约在 `Spark.Core`，workerId 来自 `SparkIdentityOptions`）。唯一性不用可空的 `TenantId` 列表达，而是由框架维护的非空 `OwnerKey`（`t:{tenantId}` 或 `host`）与归一化名字组成复合唯一索引，避免各数据库对 NULL 唯一语义不一致。`SparkPasswordHasher` 使用 PBKDF2-SHA256，散列串内嵌版本与迭代次数，因此上调工作因子只影响下一次改密并可回报 `SuccessNeedsRehash`；失败计数达阈值写 `LockoutEnd`，禁用账号或改密都会轮换 `SecurityStamp`。凭据校验对"用户不存在"与"密码错误"返回同一码，锁定与禁用另有可区分的码。
+当前实现中，账号数据由 `Atrium.Identity` 的 QuickSql 表承载：`AtriumUser` / `AtriumRole` / `AtriumUserRole` / `AtriumPermissionGrant` / `AtriumRefreshToken`，主键由 QuickId 雪花分配（`IAtriumIdGenerator` 契约在 `Atrium.Core`，workerId 来自 `AtriumIdentityOptions`）。唯一性不用可空的 `TenantId` 列表达，而是由框架维护的非空 `OwnerKey`（`t:{tenantId}` 或 `host`）与归一化名字组成复合唯一索引，避免各数据库对 NULL 唯一语义不一致。`AtriumPasswordHasher` 使用 PBKDF2-SHA256，散列串内嵌版本与迭代次数，因此上调工作因子只影响下一次改密并可回报 `SuccessNeedsRehash`；失败计数达阈值写 `LockoutEnd`，禁用账号或改密都会轮换 `SecurityStamp`。凭据校验对"用户不存在"与"密码错误"返回同一码，锁定与禁用另有可区分的码。
 
-`Spark.Authentication.Jwt` 侧：`SparkJwtOptions.Validate()` 在启动时要求 issuer/audience、恰好一枚可签发密钥、HMAC 密钥不少于 32 字节、access token 不超过 1 小时、clock skew 不超过 5 分钟；`kid` 取自密钥标识，`ValidAlgorithms` 锁死 HS256（拒 `alg=none` 与算法替换），处于有效期窗口内的全部密钥参与验签以支持轮换重叠。Bearer 参数经 `AddOptions<JwtBearerOptions>(scheme).Configure<ISparkAccessTokenIssuer>` 注册，避免与宿主的 options 注册顺序竞争；`MapInboundClaims = false` 保持签发声明原样。登录/刷新/登出端点由生成器产出 `MapSparkAuthenticationJwtApplicationEndpoints()`，认证拒绝走显式 401/403/423 状态而不是伪装成 200 的 envelope。refresh token 只存 SHA-256 摘要并记录 `FamilyId`：兑现即写 `ReplacedByHash`，再出现已替换的行即判定重放并撤销整条链；账号 stamp 变化、禁用或删除同样终止该链。安全方案由 `SparkJwtOpenApiSecurityScheme` 贡献给文档，与实际校验方案一致。
+`Atrium.Authentication.Jwt` 侧：`AtriumJwtOptions.Validate()` 在启动时要求 issuer/audience、恰好一枚可签发密钥、HMAC 密钥不少于 32 字节、access token 不超过 1 小时、clock skew 不超过 5 分钟；`kid` 取自密钥标识，`ValidAlgorithms` 锁死 HS256（拒 `alg=none` 与算法替换），处于有效期窗口内的全部密钥参与验签以支持轮换重叠。Bearer 参数经 `AddOptions<JwtBearerOptions>(scheme).Configure<IAtriumAccessTokenIssuer>` 注册，避免与宿主的 options 注册顺序竞争；`MapInboundClaims = false` 保持签发声明原样。登录/刷新/登出端点由生成器产出 `MapAtriumAuthenticationJwtApplicationEndpoints()`，认证拒绝走显式 401/403/423 状态而不是伪装成 200 的 envelope。refresh token 只存 SHA-256 摘要并记录 `FamilyId`：兑现即写 `ReplacedByHash`，再出现已替换的行即判定重放并撤销整条链；账号 stamp 变化、禁用或删除同样终止该链。安全方案由 `AtriumJwtOpenApiSecurityScheme` 贡献给文档，与实际校验方案一致。
 
 外部 OIDC/社交登录可作为后续认证 provider 扩展，不要求本次 v1 依赖 Identity 或实现完整 OAuth Authorization Server。
 
 ### 7.2 Permission 模块
 
-模块注册稳定权限定义（名称、描述、父级、默认值）；用户、角色、租户的授权判定通过统一授权服务。`Spark.Authorization.Abstractions` 定义策略/requirements 和资源授权契约；`Spark.Authorization` 实现 permission policy provider/handlers，并注册到标准 ASP.NET Core Authorization。动态 endpoint 把 policy name 作为 metadata，由 policy provider/handler 查询缓存/存储并执行身份、权限与租户成员关系检查；不额外拆 `Spark.AspNetCore.Authorization`。
+模块注册稳定权限定义（名称、描述、父级、默认值）；用户、角色、租户的授权判定通过统一授权服务。`Atrium.Authorization.Abstractions` 定义策略/requirements 和资源授权契约；`Atrium.Authorization` 实现 permission policy provider/handlers，并注册到标准 ASP.NET Core Authorization。动态 endpoint 把 policy name 作为 metadata，由 policy provider/handler 查询缓存/存储并执行身份、权限与租户成员关系检查；不额外拆 `Atrium.AspNetCore.Authorization`。
 
 endpoint policy 适合在进入应用服务前验证通用权限；需要判断用户是否能访问某个具体订单/文件等资源时，应用服务必须先加载资源，再调用资源授权服务执行 resource-based authorization。不能仅凭 endpoint 上的 policy metadata 推断资源所有权已验证。
 
-当前实现中，模块通过 `IPermissionDefinitionProvider` 贡献权限目录，`PermissionDefinitionManager` 冻结目录并对重复名称报错；role/user value provider 批量查询 `IPermissionGrantStore`，显式拒绝覆盖任何授权。未注册 grant store 时默认拒绝。`AddSparkPermissionPolicies()` 包装已有 policy provider，把裸权限名解析为 policy 并注册 scoped handler；显式注册的同名 policy 优先。有效权限集按主体与租户缓存，缓存键含租户标识和失效代数；`InvalidateUserAsync` / `InvalidateTenantAsync` / `InvalidateAllAsync` 支持按主体、租户和全局失效。`ISparkResourceAuthorizationService` 按资源类型运行显式 evaluator，任一拒绝即拒绝，否则回退到 permission 判定；`SparkForbiddenException` 由 `Spark.AspNetCore` 映射为统一 403 envelope。
+当前实现中，模块通过 `IPermissionDefinitionProvider` 贡献权限目录，`PermissionDefinitionManager` 冻结目录并对重复名称报错；role/user value provider 批量查询 `IPermissionGrantStore`，显式拒绝覆盖任何授权。未注册 grant store 时默认拒绝。`AddAtriumPermissionPolicies()` 包装已有 policy provider，把裸权限名解析为 policy 并注册 scoped handler；显式注册的同名 policy 优先。有效权限集按主体与租户缓存，缓存键含租户标识和失效代数；`InvalidateUserAsync` / `InvalidateTenantAsync` / `InvalidateAllAsync` 支持按主体、租户和全局失效。`IAtriumResourceAuthorizationService` 按资源类型运行显式 evaluator，任一拒绝即拒绝，否则回退到 permission 判定；`AtriumForbiddenException` 由 `Atrium.AspNetCore` 映射为统一 403 envelope。
 
 缓存必须有权限变更失效机制；多租户权限查询以当前租户为边界。认证主体无效与已登录但无权限分别返回 401/403。管理员绕过不能由普通业务 claim 或请求参数触发，必须是显式授权代码路径并留下审计事件。
 
@@ -666,7 +666,7 @@ endpoint policy 适合在进入应用服务前验证通用权限；需要判断�
 
 租户上下文是 request/job scope 中的不可变值，记录解析来源与验证结果。请求体里的 `TenantId` 不是可信数据；普通应用服务不接受它覆盖当前租户。Host 管理操作和跨租户任务通过单独、显式、可审计的系统执行上下文完成。
 
-当前实现中，`Spark.MultiTenancy.Abstractions` 提供 `ICurrentTenant`（AsyncLocal、同步 `Change` 作用域、默认 host）、`TenantInfo` / `TenantStorageMode`、`ITenantStore`、`ITenantResolveContributor` 与记录来源和校验结果的 `ITenantResolutionContext`；`SparkMultiTenancyOptions` 持有租户注册和 `DomainMappings`，`AllowClientTenantSelection` 默认关闭。`SparkTenantResolver` 先按注册顺序跑 contributor（受信域名 → header/query），再叠加令牌的 tenant claim：claim 可以填补请求未选择的租户，任何与 claim 不一致的候选（包括显式 host 结局）都判为拒绝；header/query 候选必须有已认证主体并通过 `ITenantMemberValidator`。`Spark.AspNetCore` 的 `UseSparkTenantResolution()` 在认证之后应用租户，被拒绝的请求直接返回 403 `Tenants.NotPermitted`，不会退回 host 作用域而扩大可见范围；启用客户端选租户但没有注册真实成员校验器会在启动期失败，`Spark.Identity` 的 `SparkTenantMemberValidator` 以账号归属回答该问题，并在校验时临时进入候选租户的 scope 以便独立库正确路由。
+当前实现中，`Atrium.MultiTenancy.Abstractions` 提供 `ICurrentTenant`（AsyncLocal、同步 `Change` 作用域、默认 host）、`TenantInfo` / `TenantStorageMode`、`ITenantStore`、`ITenantResolveContributor` 与记录来源和校验结果的 `ITenantResolutionContext`；`AtriumMultiTenancyOptions` 持有租户注册和 `DomainMappings`，`AllowClientTenantSelection` 默认关闭。`AtriumTenantResolver` 先按注册顺序跑 contributor（受信域名 → header/query），再叠加令牌的 tenant claim：claim 可以填补请求未选择的租户，任何与 claim 不一致的候选（包括显式 host 结局）都判为拒绝；header/query 候选必须有已认证主体并通过 `ITenantMemberValidator`。`Atrium.AspNetCore` 的 `UseAtriumTenantResolution()` 在认证之后应用租户，被拒绝的请求直接返回 403 `Tenants.NotPermitted`，不会退回 host 作用域而扩大可见范围；启用客户端选租户但没有注册真实成员校验器会在启动期失败，`Atrium.Identity` 的 `AtriumTenantMemberValidator` 以账号归属回答该问题，并在校验时临时进入候选租户的 scope 以便独立库正确路由。
 
 ### 8.2 数据库策略
 
@@ -685,9 +685,9 @@ QuickSql 的 `AddQuickSqlOrm` 支持 scoped ORM、按 scope 解析连接串的 f
 - 对跨租户系统工作提供单独的受控 API，不复用普通租户仓储的忽略过滤器能力。
 - 建立针对所有实体写出口的 tenant isolation 测试；无法保证的 QuickSql 操作应在框架表面拒绝或明确要求开发者显式处理。
 
-已落地的接线：`AddSparkQuickSqlOrm` 在每个 scoped ORM 的 `AfterBuild` 中以接口键 `ITenantEntity` 注册 `mandatory: true` 过滤器（`IgnoreQueryFilters()` 压不住），并按 ambient tenant 解析连接串；`DatabasePerTenant` 租户缺连接串时抛错，绝不回落到共享库。由于全局过滤器不管 `SaveChanges` 与批量，`SparkDbContext` 在调用基类保存前统一走 change tracker，完成租户归属赋值、审计列落写（并显式标脏，否则不会进 `SET`）与跨租户写拒绝（`SparkTenantIsolationException`）；链式写侧由 `AuditValue` 逐列承担同一规则。测试覆盖读、链式更新/删除、跟踪 insert/update、`UpdateRange` 批量、host 与租户作用域、以及每租户独立库路由。
+已落地的接线：`AddAtriumQuickSqlOrm` 在每个 scoped ORM 的 `AfterBuild` 中以接口键 `ITenantEntity` 注册 `mandatory: true` 过滤器（`IgnoreQueryFilters()` 压不住），并按 ambient tenant 解析连接串；`DatabasePerTenant` 租户缺连接串时抛错，绝不回落到共享库。由于全局过滤器不管 `SaveChanges` 与批量，`AtriumDbContext` 在调用基类保存前统一走 change tracker，完成租户归属赋值、审计列落写（并显式标脏，否则不会进 `SET`）与跨租户写拒绝（`AtriumTenantIsolationException`）；链式写侧由 `AuditValue` 逐列承担同一规则。测试覆盖读、链式更新/删除、跟踪 insert/update、`UpdateRange` 批量、host 与租户作用域、以及每租户独立库路由。
 
-跨租户的系统工作（开通、迁移、host 管理）走 `Spark.QuickSql` 的 `ISparkCrossTenantScope`：必须给出用途字符串，进入时写一条 warning 级审计日志，工作运行在一个专用 DI scope 上——该 scope 的 ORM 在构建时既没挂租户过滤器也没有写闸，所以语句仍要自己点名目标租户；重复进入当场拒绝，退出后普通 scope 的过滤照旧。测试覆盖跨租户读、写闸挂起、嵌套拒绝与未知租户 fail-closed。
+跨租户的系统工作（开通、迁移、host 管理）走 `Atrium.QuickSql` 的 `IAtriumCrossTenantScope`：必须给出用途字符串，进入时写一条 warning 级审计日志，工作运行在一个专用 DI scope 上——该 scope 的 ORM 在构建时既没挂租户过滤器也没有写闸，所以语句仍要自己点名目标租户；重复进入当场拒绝，退出后普通 scope 的过滤照旧。测试覆盖跨租户读、写闸挂起、嵌套拒绝与未知租户 fail-closed。
 
 仍未闭合的是原生 SQL 本身：它不继承任何过滤器，已有测试把这条边界固定下来（未带租户谓词的 `UPDATE` 会跨租户生效）。框架口径因此是——触碰租户表的手写语句必须自带 `TenantId` 参数化谓词，跨租户需求一律改走上面的受控 scope，而不是复用普通租户仓储。
 
@@ -699,7 +699,7 @@ QuickSql 的 `AddQuickSqlOrm` 支持 scoped ORM、按 scope 解析连接串的 f
 
 ### 9.1 UoW 生命周期
 
-`Spark.Uow` 持有 provider-neutral 的工作单元契约和生命周期协调；`Spark.QuickSql` 在同一 QuickSql 集成模块中提供 scoped ORM/session、ChangeTracker 与事务适配，以及仓储、过滤和种子数据接线。QuickSql 实现依赖 UoW 契约，但 UoW 抽象本身不依赖 QuickSql。
+`Atrium.Uow` 持有 provider-neutral 的工作单元契约和生命周期协调；`Atrium.QuickSql` 在同一 QuickSql 集成模块中提供 scoped ORM/session、ChangeTracker 与事务适配，以及仓储、过滤和种子数据接线。QuickSql 实现依赖 UoW 契约，但 UoW 抽象本身不依赖 QuickSql。
 
 HTTP 命令、后台 job 和消息消费分别建立独立 UoW scope：
 
@@ -712,7 +712,7 @@ HTTP 命令、后台 job 和消息消费分别建立独立 UoW scope：
 
 QuickSql `SaveChanges` 已自带事务策略，显式 UoW 与 ORM 内部事务的关系必须在实现阶段验证，避免重复嵌套事务或产生“半批提交”。不能依赖环境事务在所有 async 调用边界中自动传播；QuickSql 文档明确了 `AsyncLocal` 的父帧限制及 session-pinned 事务的用途。
 
-当前实现中，`Spark.Uow` 只提供 provider-neutral 契约；`Spark.QuickSql` 的 scoped manager 用 `BeginSessionTransaction()` 把事务钉在本 scope 的 ORM 上，`SaveChanges` 因此自动加入同一事务而不自行提交。应用服务显式 `Enlist` 所有参与模块 typed context，UoW 按登记顺序保存、统一提交；提交失败时回滚并清空各 context 的 ChangeTracker，未提交即释放则按回滚处理，原始异常优先于清理异常。一个 scope 生命周期内只允许一个 UoW：环境事务槽位属于调用方执行帧，异步帧内的清理无法回写该槽位，第二个事务必须新建 scope。非事务 UoW 仍提供统一保存入口，但各存储自行提交，回滚只能丢弃内存中的挂起状态。
+当前实现中，`Atrium.Uow` 只提供 provider-neutral 契约；`Atrium.QuickSql` 的 scoped manager 用 `BeginSessionTransaction()` 把事务钉在本 scope 的 ORM 上，`SaveChanges` 因此自动加入同一事务而不自行提交。应用服务显式 `Enlist` 所有参与模块 typed context，UoW 按登记顺序保存、统一提交；提交失败时回滚并清空各 context 的 ChangeTracker，未提交即释放则按回滚处理，原始异常优先于清理异常。一个 scope 生命周期内只允许一个 UoW：环境事务槽位属于调用方执行帧，异步帧内的清理无法回写该槽位，第二个事务必须新建 scope。非事务 UoW 仍提供统一保存入口，但各存储自行提交，回滚只能丢弃内存中的挂起状态。
 
 ### 9.2 领域事件与集成事件
 
@@ -755,17 +755,17 @@ QuickJob 当前默认 `InMemoryJobStore`，它不提供进程重启后的状态�
 
 #### 11.1.1 已定稿的审计形状（2026-12-03，参考 ABP 审计系统）
 
-一个 HTTP 请求对应一条审计记录，四层结构照搬 ABP 的 `AuditLogInfo → AuditLogActionInfo → EntityChangeInfo → EntityPropertyChangeInfo`，落到 `Spark.AuditLogging` 的三张表：
+一个 HTTP 请求对应一条审计记录，四层结构照搬 ABP 的 `AuditLogInfo → AuditLogActionInfo → EntityChangeInfo → EntityPropertyChangeInfo`，落到 `Atrium.AuditLogging` 的三张表：
 
-- `SparkAuditLog`（根）：application、actor id/name、tenant id、action、result、execution time/duration、correlation ID、client IP、User-Agent、HTTP method/URL/status，以及**请求参数摘要、响应内容、错误明细**三段 JSON。
-- `SparkAuditLogAction`：service/method/参数 JSON/耗时，一个请求可多条（ABP 同名概念）。
-- `SparkAuditLogChange`：change type（inserted/updated/deleted）、实体类型全名、实体键、属性名、**原值与新值都存**（对齐 ABP 的 `OriginalValue`/`NewValue`），值均经过脱敏。
+- `AtriumAuditLog`（根）：application、actor id/name、tenant id、action、result、execution time/duration、correlation ID、client IP、User-Agent、HTTP method/URL/status，以及**请求参数摘要、响应内容、错误明细**三段 JSON。
+- `AtriumAuditLogAction`：service/method/参数 JSON/耗时，一个请求可多条（ABP 同名概念）。
+- `AtriumAuditLogChange`：change type（inserted/updated/deleted）、实体类型全名、实体键、属性名、**原值与新值都存**（对齐 ABP 的 `OriginalValue`/`NewValue`），值均经过脱敏。
 
-字段忽略与脱敏按 ABP 的三档机制对齐，命名统一加 `Spark` 前缀：
+字段忽略与脱敏按 ABP 的三档机制对齐，命名统一加 `Atrium` 前缀：
 
-- `[DisableSparkAuditing]` 可标注在应用服务类型、方法、**参数**和实体属性上；标注参数时保留参数名、把值替换为 `null`（ABP 就是这个语义），而不是整条不记。
-- `SparkAuditLoggingOptions.IgnoredEntityTypeNames` / `IgnoredParameterNames` / `IgnoredPropertyNames` / `IgnoredUrlPrefixes` 做类型、名字、URL 前缀级排除；`EntityHistorySelectors` 决定哪些实体参与变更审计。
-- 值一律走 `ISparkAuditValueRedactor`：命中敏感名（password/token/secret/stamp/authorization/connectionstring/apikey/salt/hash 等子串）替换为 `***`；超长按 `MaxValueLength` 截断并附 SHA-256 短摘要（不同长值仍可区分，但不落原文）；二进制只存长度+摘要。
+- `[DisableAtriumAuditing]` 可标注在应用服务类型、方法、**参数**和实体属性上；标注参数时保留参数名、把值替换为 `null`（ABP 就是这个语义），而不是整条不记。
+- `AtriumAuditLoggingOptions.IgnoredEntityTypeNames` / `IgnoredParameterNames` / `IgnoredPropertyNames` / `IgnoredUrlPrefixes` 做类型、名字、URL 前缀级排除；`EntityHistorySelectors` 决定哪些实体参与变更审计。
+- 值一律走 `IAtriumAuditValueRedactor`：命中敏感名（password/token/secret/stamp/authorization/connectionstring/apikey/salt/hash 等子串）替换为 `***`；超长按 `MaxValueLength` 截断并附 SHA-256 短摘要（不同长值仍可区分，但不落原文）；二进制只存长度+摘要。
 
 与 ABP 有意不同的三点，写清楚免得被当成抄漏：
 
@@ -774,11 +774,11 @@ QuickJob 当前默认 `InMemoryJobStore`，它不提供进程重启后的状态�
 3. 审计行**与业务写同一个事务**提交（ABP 用独立 UoW 保存审计）。因此回滚时审计也不留，不会记录一个没真正发生的变更；需要记录"被拒绝/失败"的操作时显式 `SubmitAsync(denied|failure, ...)`。
 4. **实体变更默认全采集**（ABP 默认一条都不记，必须显式 `AddAllEntities()`）。前提是我们有强制脱敏器与长度上限，不会把凭证原文写进审计表；真要省空间就用 `IgnoredEntityTypeNames` / `EntityHistorySelectors` 收窄，而不是默认关闭。
 
-扩展点：`ISparkAuditLogContributor.PreContribute/PostContribute`（对齐 ABP 的 `AuditLogContributor`），以及 `ISparkAuditStore` 替换落库实现。请求侧的 URL/method/status/耗时/响应体采集由 `Spark.AuditLogging` 自带的 ASP.NET Core 中间件 `UseSparkAuditLogging()` 负责，放在 `UseSparkTenantResolution()` 之后，这样 actor 与 tenant 已可信。
+扩展点：`IAtriumAuditLogContributor.PreContribute/PostContribute`（对齐 ABP 的 `AuditLogContributor`），以及 `IAtriumAuditStore` 替换落库实现。请求侧的 URL/method/status/耗时/响应体采集由 `Atrium.AuditLogging` 自带的 ASP.NET Core 中间件 `UseAtriumAuditLogging()` 负责，放在 `UseAtriumTenantResolution()` 之后，这样 actor 与 tenant 已可信。
 
 #### 11.1.2 审计配置面（实现照此命名，不再另起一套）
 
-`SparkAuditLoggingOptions` 是唯一配置入口，分组如下。**已实现**的字段标 ✓，22:00 要补的标待办：
+`AtriumAuditLoggingOptions` 是唯一配置入口，分组如下。**已实现**的字段标 ✓，22:00 要补的标待办：
 
 | 分组 | 选项（默认值） | 含义 |
 | --- | --- | --- |
@@ -789,7 +789,7 @@ QuickJob 当前默认 `InMemoryJobStore`，它不提供进程重启后的状态�
 | | `AlwaysRecordOnFailure` = `true` | 异常或被拒时忽略上面的过滤必记 |
 | | `IgnoredUrlPrefixes`（待办） | 按 URL 前缀整条排除（ABP `IgnoredUrls`） |
 | | `IgnoredEntityTypeNames` / `EntityHistorySelectors`（待办） | 哪些实体参与变更审计 |
-| 请求参数 | `CaptureRequestParameters` = `true` | 记 action/service/method/参数 JSON；`[DisableSparkAuditing]` 标注的参数**保留名、值置 null** |
+| 请求参数 | `CaptureRequestParameters` = `true` | 记 action/service/method/参数 JSON；`[DisableAtriumAuditing]` 标注的参数**保留名、值置 null** |
 | | `MaxValueLength` = `256` ✓ | 单个值超长按 §11.1.1 规则截断并附 SHA-256 短摘要 |
 | | `SensitiveParameterNames`（待办，与属性名共用脱敏器） | 额外敏感名，子串、大小写不敏感 |
 | 响应内容 | `CaptureResponses` = **`false`** | 默认不记响应体 |
@@ -805,10 +805,10 @@ QuickJob 当前默认 `InMemoryJobStore`，它不提供进程重启后的状态�
 
 记录形状随之固定为四类行（一张根表 + 三张子表），非 HTTP 入口（作业、消息消费）也走同一形状，只是没有请求/响应两段：
 
-- 根 `SparkAuditLog`：application、actor、tenant、action、result、时间/耗时、correlation、client IP、User-Agent、HTTP method/URL/status、错误摘要。
-- `SparkAuditLogAction`：service、method、参数 JSON、耗时——**请求参数落在这里**，一个请求多条。
-- `SparkAuditLogChange`：实体类型全名、实体键、change type、属性名、原值、新值——值全部过脱敏器。
-- `SparkAuditLogError`：序号、异常类型、消息、栈（按开关）、来源 action——**错误明细落在这里**，一个请求多条。
+- 根 `AtriumAuditLog`：application、actor、tenant、action、result、时间/耗时、correlation、client IP、User-Agent、HTTP method/URL/status、错误摘要。
+- `AtriumAuditLogAction`：service、method、参数 JSON、耗时——**请求参数落在这里**，一个请求多条。
+- `AtriumAuditLogChange`：实体类型全名、实体键、change type、属性名、原值、新值——值全部过脱敏器。
+- `AtriumAuditLogError`：序号、异常类型、消息、栈（按开关）、来源 action——**错误明细落在这里**，一个请求多条。
 
 响应体作为根表的一个列（`ResponseBody` + `ResponseCaptured` 标记），不再单开表：一个请求只有一份响应。
 
@@ -822,7 +822,7 @@ QuickJob 当前默认 `InMemoryJobStore`，它不提供进程重启后的状态�
 
 用户级覆盖只能覆盖允许用户自定义的 key；敏感设置不通过普通设置 API 回显。缓存（可选 QuickRedis）需有一致的失效键和版本策略；数据库仍是持久化来源。
 
-`Spark.Settings` 表示运行期可变的业务设置，不替代 Host 部署配置或 secret management。启动期选项通过 .NET configuration/options 绑定并校验；密码、签名密钥、连接串和 provider 凭证只从受保护的环境/密钥系统读取，不写入普通租户/用户设置，也不通过管理 API 回显。
+`Atrium.Settings` 表示运行期可变的业务设置，不替代 Host 部署配置或 secret management。启动期选项通过 .NET configuration/options 绑定并校验；密码、签名密钥、连接串和 provider 凭证只从受保护的环境/密钥系统读取，不写入普通租户/用户设置，也不通过管理 API 回显。
 
 ### 11.3 对象存储
 
@@ -840,18 +840,18 @@ QuickJob 当前默认 `InMemoryJobStore`，它不提供进程重启后的状态�
 
 ### 11.4 短信通知
 
-短信属于外部通知能力，不与 RabbitMQ 消息队列或 QuickJob 调度器混为一层。`Spark.Sms` 定义 `ISmsSender` 等 provider-neutral 契约，`Spark.Sms.Aliyun` 负责阿里云适配；通知应用服务将“发送短信”建模为明确命令。
+短信属于外部通知能力，不与 RabbitMQ 消息队列或 QuickJob 调度器混为一层。`Atrium.Sms` 定义 `ISmsSender` 等 provider-neutral 契约，`Atrium.Sms.Aliyun` 负责阿里云适配；通知应用服务将“发送短信”建模为明确命令。
 
 - 提供模板标识、经验证的模板参数、目标号码、业务用途和幂等/关联 ID；模板内容、签名、地区和发送频率由配置/供应商规则管理。
 - provider 凭证仅从受保护配置或云端角色凭证加载。号码、验证码、模板参数和 provider 原始错误在日志/审计中脱敏；验证码不能明文长期存储或重复回显。
 - 登录验证码、交易通知、营销短信需区分用途、有效期、退订/同意和速率限制策略；不能把验证码重试当作普通消息无限重发。
 - 通过 Outbox 在业务事务提交后调度发送，失败按有界退避重试；provider 超时可能造成“已发送但响应丢失”，因此尽可能传递幂等键，并将可能重复发送作为明确语义处理。
 - 保存发送状态/供应商消息 ID 和异步回执；回调需验证来源签名、抗重放并按 tenant/业务关联安全归档。供应商侧限流、余额不足、模板审核失败等错误映射为可观测的 provider 状态。
-- 阿里云是当前选定的 provider；SDK 版本、凭证来源、区域配置、模板/签名管理和回执 endpoint 在实现阶段定稿。其他供应商仍可新增独立 provider，不改变 `Spark.Sms` 契约。
+- 阿里云是当前选定的 provider；SDK 版本、凭证来源、区域配置、模板/签名管理和回执 endpoint 在实现阶段定稿。其他供应商仍可新增独立 provider，不改变 `Atrium.Sms` 契约。
 
 ### 11.5 SignalR 实时通信
 
-`Spark.AspNetCore.SignalR` 面向已连接客户端推送实时状态、通知和进度；它不是可靠消息队列或事件持久化层。
+`Atrium.AspNetCore.SignalR` 面向已连接客户端推送实时状态、通知和进度；它不是可靠消息队列或事件持久化层。
 
 - Hub 的连接身份使用统一认证/授权管线；建立连接和加入 user/tenant group 时重新验证授权，group key 由服务端从可信的 `ICurrentUser` / `ICurrentTenant` 生成，不接受客户端任意指定其他用户或租户的 group。
 - 业务变更后的实时推送优先由已提交的领域/集成事件触发，避免在数据库事务提交前向客户端广播未最终成立的状态。
@@ -861,7 +861,7 @@ QuickJob 当前默认 `InMemoryJobStore`，它不提供进程重启后的状态�
 
 ### 11.6 缓存与 Redis
 
-`Spark.Caching` 只提供 provider-neutral 缓存契约，**框架不带任何默认实现，也不引用任何 Redis 客户端**；`Spark.Caching.QuickRedis` 是默认集成方案，把契约适配到 QuickRedis，并且是唯一引用客户端库的程序集——以后换别的 Redis 客户端只动这一颗，业务代码不改。选择哪个 provider 由**运行项目**决定：框架模块（含 `Spark.AspNetCore`）不注册 provider，宿主在组合根显式接入。
+`Atrium.Caching` 只提供 provider-neutral 缓存契约，**框架不带任何默认实现，也不引用任何 Redis 客户端**；`Atrium.Caching.QuickRedis` 是默认集成方案，把契约适配到 QuickRedis，并且是唯一引用客户端库的程序集——以后换别的 Redis 客户端只动这一颗，业务代码不改。选择哪个 provider 由**运行项目**决定：框架模块（含 `Atrium.AspNetCore`）不注册 provider，宿主在组合根显式接入。
 
 契约面（够用即可，不镜像全部 Redis 命令）：string 读写 + TTL + 区分未命中与缓存的 null + `GetOrAdd`、键管理（`KeyExists/Delete/Expire/Ttl/Increment`）、Hash 全套（`HSet/HGet/HGetAll/HDel/HExists/HIncrBy`）、Set 全套（`SAdd/SMembers/SRem/SIsMember`）、ZSet（`ZAdd/ZRange/ZScore`），以及 glob 模式删除（`*`）。**不做 list / stream / pub-sub**：那是消息与失效广播的职责，混进缓存契约会把两件事搅在一起。
 
@@ -897,7 +897,7 @@ QuickSql 已有实体源生成器与 AOT-safe 注册入口，但其文档给出�
 
 ### 12.3 可观测性
 
-日志使用 `Microsoft.Extensions.Logging` 的结构化 API；Host 负责选择日志 backend/sink。`Spark.AspNetCore.Serilog` 是可选集成，用于 Serilog Host 配置与 HTTP request logging，不是必需依赖。通过 `ILogger`、`ActivitySource`、`Meter` 和标准健康检查暴露请求/模块/数据库/队列/job 的诊断接口。
+日志使用 `Microsoft.Extensions.Logging` 的结构化 API；Host 负责选择日志 backend/sink。`Atrium.AspNetCore.Serilog` 是可选集成，用于 Serilog Host 配置与 HTTP request logging，不是必需依赖。通过 `ILogger`、`ActivitySource`、`Meter` 和标准健康检查暴露请求/模块/数据库/队列/job 的诊断接口。
 
 - 使用结构化字段和稳定事件模板；热路径优先 `LoggerMessage` source generation，避免字符串插值、无界对象序列化和高基数字段。
 - 在日志 scope 中关联 trace/correlation ID、模块/操作、tenant 及受限的 actor ID；不得默认记录 request/response body、密码、token、密钥、连接串、完整个人数据或原始 SQL 参数。脱敏在写入 provider 前执行。
@@ -911,52 +911,52 @@ QuickSql 已有实体源生成器与 AOT-safe 注册入口，但其文档给出�
 Program.cs 保持 ABP 风格的薄启动入口：创建 Host、指定唯一根模块、构建和运行。业务模块与 provider 组合放在 `OrdersHttpApiHostModule`，不在启动文件里铺开一串 `AddXxx` 配置。模块注册、Options 配置、生成 endpoint mapping、OpenAPI 聚合与 Scalar 文档已实现；示例 quick-start 仍待补。
 
 ```csharp
-using Spark.Modularity;
-using Spark.Options;
-using Spark.AspNetCore;
-using Spark.AspNetCore.HttpApi;
+using Atrium.Modularity;
+using Atrium.Options;
+using Atrium.AspNetCore;
+using Atrium.AspNetCore.HttpApi;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddSparkApplication<OrdersHttpApiHostModule>();
-builder.Services.AddSparkOptions<MinioOptions>(builder.Configuration)
+builder.Services.AddAtriumApplication<OrdersHttpApiHostModule>();
+builder.Services.AddAtriumOptions<MinioOptions>(builder.Configuration)
     .Validate(options => Uri.TryCreate(options.Endpoint, UriKind.Absolute, out _),
         "Minio endpoint must be an absolute URI.");
 builder.Services.AddAuthorization();
-builder.Services.AddSparkPermissionPolicies();
+builder.Services.AddAtriumPermissionPolicies();
 
 var app = builder.Build();
-app.UseSparkExceptionHandler();
+app.UseAtriumExceptionHandler();
 app.UseRouting();
 app.UseAuthentication();
-app.UseSparkTenantResolution();
+app.UseAtriumTenantResolution();
 app.UseAuthorization();
-app.UseSparkExceptionHandler();
+app.UseAtriumExceptionHandler();
 app.MapAcmeShopOrdersHttpApiApplicationEndpoints();
 await app.RunAsync();
 ```
 
-`AddSparkApplication` 注册的 hosted service 会在 Host 启动时初始化模块，并在关闭时逆序清理；标准 Options 启动校验在 hosted service 启动前执行。`AddSparkOptions<TOptions>(configuration)` 默认使用类型名去掉末尾 `Options` 作为 section（如 `MinioOptions` → `Minio`），也可传入显式 section name。`SparkError` / `SparkResult<T>` 提供与 HTTP envelope 无关的应用错误结果；HTTP 层可用 `ToApiResult` 转换。`OrdersHttpApiHostModule` 作为组合根依赖业务模块、`SparkAspNetCoreModule` 及所选 provider。动态 API 生成器需由 consumer 的 analyzer/package 引入；服务实现由业务模块注册，认证/授权 middleware 由 Host 配置（顺序见 §6.2：`UseAuthentication` → `UseSparkTenantResolution` → `UseAuthorization`）。JWT 认证模块已注册 Bearer 方案与文档 security scheme，权限名到 policy 的映射由 Host 调 `AddSparkPermissionPolicies()` 显式启用。宿主配置仍来自标准 .NET configuration 和环境变量，不把业务装配逻辑塞回 Program.cs。
+`AddAtriumApplication` 注册的 hosted service 会在 Host 启动时初始化模块，并在关闭时逆序清理；标准 Options 启动校验在 hosted service 启动前执行。`AddAtriumOptions<TOptions>(configuration)` 默认使用类型名去掉末尾 `Options` 作为 section（如 `MinioOptions` → `Minio`），也可传入显式 section name。`AtriumError` / `AtriumResult<T>` 提供与 HTTP envelope 无关的应用错误结果；HTTP 层可用 `ToApiResult` 转换。`OrdersHttpApiHostModule` 作为组合根依赖业务模块、`AtriumAspNetCoreModule` 及所选 provider。动态 API 生成器需由 consumer 的 analyzer/package 引入；服务实现由业务模块注册，认证/授权 middleware 由 Host 配置（顺序见 §6.2：`UseAuthentication` → `UseAtriumTenantResolution` → `UseAuthorization`）。JWT 认证模块已注册 Bearer 方案与文档 security scheme，权限名到 policy 的映射由 Host 调 `AddAtriumPermissionPolicies()` 显式启用。宿主配置仍来自标准 .NET configuration 和环境变量，不把业务装配逻辑塞回 Program.cs。
 
 应用服务概念示例：
 
 ```csharp
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Spark.AspNetCore.HttpApi;
+using Atrium.AspNetCore.HttpApi;
 
 public interface IBlobAppService : IApplicationService
 {
     [Authorize(BlobPermissions.Files.Default)]
-    [SparkRoute("GET", "/api/blobs/{id}")]
+    [AtriumRoute("GET", "/api/blobs/{id}")]
     ValueTask<BlobDto> GetAsync([FromRoute] long id, CancellationToken cancellationToken);
 }
 ```
 
-`Authorize` 是 `Microsoft.AspNetCore.Authorization.AuthorizeAttribute`；它应标注在方法上（该 attribute 不允许标注接口），policy name 由 `Spark.Authorization` 的 policy provider/requirements 解析并保留到生成 endpoint。该 policy 做通用权限预检；若需验证具体 Blob 的所有权/租户归属，应用服务加载 Blob 后还必须调用 `Spark.Authorization.Abstractions` 的资源授权契约。生成 endpoint 的 DTO route/query/body/service 参数均需显式绑定 metadata；用户代码通过 `ICurrentTenant` / `ICurrentUser` 获取执行上下文，不直接依赖 HTTP request context。
+`Authorize` 是 `Microsoft.AspNetCore.Authorization.AuthorizeAttribute`；它应标注在方法上（该 attribute 不允许标注接口），policy name 由 `Atrium.Authorization` 的 policy provider/requirements 解析并保留到生成 endpoint。该 policy 做通用权限预检；若需验证具体 Blob 的所有权/租户归属，应用服务加载 Blob 后还必须调用 `Atrium.Authorization.Abstractions` 的资源授权契约。生成 endpoint 的 DTO route/query/body/service 参数均需显式绑定 metadata；用户代码通过 `ICurrentTenant` / `ICurrentUser` 获取执行上下文，不直接依赖 HTTP request context。
 
 ## 14. 分阶段实现与验证建议
 
-除 Phase 1、HTTP 基础行为、首版动态 API endpoint 生成与请求验证、递归 DataAnnotations 验证和 Mapperly 映射生成集成已落地部分外，以下列出后续实现顺序。`Spark.Core` 提供 `[DependsOn]`、模块依赖图校验、按依赖顺序执行服务配置阶段、`AddSparkApplication<T>()` 注册入口、Host 托管的异步初始化/逆序关闭、`AddSparkOptions<TOptions>()` 启动校验，以及 `SparkError` / `SparkResult<T>`。`Spark.Validation` 提供 DataAnnotations 和自定义验证器执行服务。`Spark.ObjectMapping` 提供显式强类型映射契约和 DI 注册，`Spark.ObjectMapping.Mapperly` 提供 Mapperly 源生成器集成。`Spark.AspNetCore` 提供统一 envelope、应用结果映射、全局异常处理和首版动态 API 源生成。实现与测试位于 `src/` 和 `tests/Spark.Core.Tests`。模块扫描目前使用显式依赖属性，不做全程序集扫描；源生成模块清单仍待实现。
+除 Phase 1、HTTP 基础行为、首版动态 API endpoint 生成与请求验证、递归 DataAnnotations 验证和 Mapperly 映射生成集成已落地部分外，以下列出后续实现顺序。`Atrium.Core` 提供 `[DependsOn]`、模块依赖图校验、按依赖顺序执行服务配置阶段、`AddAtriumApplication<T>()` 注册入口、Host 托管的异步初始化/逆序关闭、`AddAtriumOptions<TOptions>()` 启动校验，以及 `AtriumError` / `AtriumResult<T>`。`Atrium.Validation` 提供 DataAnnotations 和自定义验证器执行服务。`Atrium.ObjectMapping` 提供显式强类型映射契约和 DI 注册，`Atrium.ObjectMapping.Mapperly` 提供 Mapperly 源生成器集成。`Atrium.AspNetCore` 提供统一 envelope、应用结果映射、全局异常处理和首版动态 API 源生成。实现与测试位于 `src/` 和 `tests/Atrium.Core.Tests`。模块扫描目前使用显式依赖属性，不做全程序集扫描；源生成模块清单仍待实现。
 
 按功能跟踪的可勾选实现进度见 [todo.md](./todo.md)；本节保留目标阶段和架构验证建议。
 

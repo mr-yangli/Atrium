@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Atrium.AspNetCore</PackageId>
+    <Description>ASP.NET Core HTTP API generation, response, and exception handling for Atrium.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\Atrium.Core\Atrium.Core.csproj" />
+    <ProjectReference Include="..\Atrium.Generators\Atrium.Generators.csproj" ReferenceOutputAssembly="false">
+      <PrivateAssets>all</PrivateAssets>
+    </ProjectReference>
+    <ProjectReference Include="..\Atrium.Security\Atrium.Security.csproj" />
+    <ProjectReference Include="..\Atrium.MultiTenancy\Atrium.MultiTenancy.csproj" />
+    <ProjectReference Include="..\Atrium.Authorization.Abstractions\Atrium.Authorization.Abstractions.csproj" />
+    <ProjectReference Include="..\Atrium.Idempotency\Atrium.Idempotency.csproj" />
+    <ProjectReference Include="..\Atrium.Uow\Atrium.Uow.csproj" />
+    <ProjectReference Include="..\Atrium.Validation\Atrium.Validation.csproj" />
+  </ItemGroup>
+  <Target Name="IncludeAtriumGeneratorsInPackage" BeforeTargets="_GetPackageFiles">
+    <ItemGroup>
+      <None Include="$(MSBuildProjectDirectory)\..\Atrium.Generators\bin\$(Configuration)\netstandard2.0\Atrium.Generators.dll"
+            Pack="true"
+            PackagePath="analyzers/dotnet/cs"
+            Visible="false" />
+    </ItemGroup>
+  </Target>
+</Project>
