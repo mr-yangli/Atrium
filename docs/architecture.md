@@ -793,11 +793,16 @@ builder.Services.AddSparkApplication<OrdersHttpApiHostModule>();
 builder.Services.AddSparkOptions<MinioOptions>(builder.Configuration)
     .Validate(options => Uri.TryCreate(options.Endpoint, UriKind.Absolute, out _),
         "Minio endpoint must be an absolute URI.");
+builder.Services.AddAuthorization();
+builder.Services.AddSparkPermissionPolicies();
 
 var app = builder.Build();
 app.UseSparkExceptionHandler();
+app.UseRouting();
 app.UseAuthentication();
+app.UseSparkTenantResolution();
 app.UseAuthorization();
+app.UseSparkExceptionHandler();
 app.MapAcmeShopOrdersHttpApiApplicationEndpoints();
 await app.RunAsync();
 ```
