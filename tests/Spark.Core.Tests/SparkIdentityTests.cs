@@ -371,6 +371,53 @@ public sealed class SparkIdentityTests : IDisposable
         Assert.Equal("Identity.RefreshTokenUnknown", (await two.Tokens.RedeemAsync(token)).Error.Code);
     }
 
+    [Fact]
+    public async Task OwnerKeyUniqueIndexIsCreatedAndEnforcedAtDatabaseLevel()
+    {
+        // The manager pre-check alone would not stop two concurrent signups, so the index must exist.
+        await using var scope = CreateScope(TenantOne);
+        Assert.True((await scope.User.CreateAsync("ada", "Password1234")).IsSuccess);
+
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={_database}");
+        await connection.OpenAsync();
+        var unique = new List<string>();
+        foreach (var name in await ReadStringsAsync(
+            connection,
+            "SELECT name FROM pragma_index_list('SparkUser') WHERE \"unique\" = 1"))
+        {
+            var columns = await ReadStringsAsync(connection, $"SELECT name FROM pragma_index_info('{name}')");
+            unique.Add(string.Join("+", columns));
+        }
+
+        Assert.Contains(unique, columns => columns.Contains("OwnerKey") && columns.Contains("NormalizedUserName"));
+
+        using var insert = connection.CreateCommand();
+        insert.CommandText = """
+            INSERT INTO "SparkUser" ("Id", "TenantId", "OwnerKey", "UserName", "NormalizedUserName",
+                "PasswordHash", "SecurityStamp", "ConcurrencyStamp", "IsEnabled", "AccessFailedCount",
+                "IsDeleted", "CreationTime")
+            VALUES (999, 1, 't:1', 'Ada', 'ADA', 'x', 'y', 'z', 1, 0, 0, '2026-12-03 00:00:00')
+            """;
+        var exception = await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(() => insert.ExecuteNonQueryAsync());
+        Assert.Contains("UNIQUE constraint failed", exception.Message, StringComparison.Ordinal);
+    }
+
+    static async Task<List<string>> ReadStringsAsync(
+        Microsoft.Data.Sqlite.SqliteConnection connection,
+        string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        var values = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            values.Add(reader.GetString(0));
+        }
+
+        return values;
+    }
+
     static async Task<bool> IsGrantedAsync(
         IdentityScope scope,
         SparkExecutionPrincipal principal,

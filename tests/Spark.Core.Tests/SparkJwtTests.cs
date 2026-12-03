@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using QuickSql;
 using QuickSql.Schema;
@@ -192,6 +193,38 @@ public sealed class SparkAccessTokenIssuerTests
         }, clock: clock);
 
         Assert.False((await retired.ValidateAsync(token.Token)).IsValid);
+    }
+
+    [Fact]
+    public async Task ValidateAsync_RejectsAlgorithmSubstitutionWithSameSecret()
+    {
+        // Re-signing with HS512 under the same secret must not be accepted as an HS256 token.
+        var secret = System.Security.Cryptography.RandomNumberGenerator.GetBytes(64);
+        var key = new SymmetricSecurityKey(secret) { KeyId = "shared" };
+        var handler = new JsonWebTokenHandler();
+        var substituted = handler.CreateToken(new SecurityTokenDescriptor
+        {
+            Subject = new System.Security.Claims.ClaimsIdentity(
+                [new System.Security.Claims.Claim(Microsoft.IdentityModel.JsonWebTokens.JwtRegisteredClaimNames.Sub, "12345")]),
+            Issuer = "spark-test",
+            Audience = "spark-test-api",
+            NotBefore = DateTime.UtcNow.AddMinutes(-1),
+            Expires = DateTime.UtcNow.AddMinutes(5),
+            SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha512),
+        });
+
+        var options = new SparkJwtOptions { Issuer = "spark-test", Audience = "spark-test-api" };
+        options.SigningKeys.Add(new SparkJwtSigningKey
+        {
+            KeyId = "shared",
+            Base64Secret = Convert.ToBase64String(secret),
+            IsActiveForSigning = true,
+        });
+        var verifier = new SparkAccessTokenIssuer(
+            new OptionsWrapper<SparkJwtOptions>(options),
+            new TestTimeProvider(DateTimeOffset.UtcNow));
+
+        Assert.False((await verifier.ValidateAsync(substituted)).IsValid);
     }
 
     [Fact]
