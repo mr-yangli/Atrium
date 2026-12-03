@@ -19,27 +19,32 @@ public enum PermissionGrantState
     Denied = 2,
 }
 
-/// <summary>Inputs a permission value provider needs to decide.</summary>
-/// <param name="PermissionName">Permission being evaluated.</param>
+/// <summary>Inputs a permission value provider needs to decide a batch of permissions.</summary>
 /// <param name="User">Authenticated subject, or <see langword="null"/> for an anonymous request.</param>
 /// <param name="Tenant">Ambient tenant, or <see langword="null"/> for the host.</param>
+/// <param name="RoleNames">Role names taken from the authenticated identities only.</param>
+/// <param name="PermissionNames">Permissions being evaluated in this pass.</param>
 public readonly record struct PermissionCheckContext(
-    string PermissionName,
     ICurrentUser? User,
-    ICurrentTenant? Tenant);
+    ICurrentTenant? Tenant,
+    IReadOnlyList<string> RoleNames,
+    IReadOnlyCollection<string> PermissionNames);
 
 /// <summary>Supplies grant information from one source, such as role grants or user grants.</summary>
 /// <remarks>
-/// Providers must scope every lookup by tenant; a permission granted in one tenant is not a fact in
-/// another. Registration order does not matter because denials always outrank grants.
+/// Providers answer for a batch so one request costs one lookup instead of one per permission. Names the
+/// provider has no record of must be omitted rather than reported as undecided, and every lookup must be
+/// scoped by tenant: a permission granted in one tenant is not a fact in another.
 /// </remarks>
 public interface IPermissionValueProvider
 {
     /// <summary>Gets a stable provider name for diagnostics and grant records.</summary>
     string Name { get; }
 
-    /// <summary>Evaluates one permission for the given context.</summary>
-    ValueTask<PermissionGrantState> CheckAsync(PermissionCheckContext context, CancellationToken cancellationToken);
+    /// <summary>Evaluates the requested permissions for the given context.</summary>
+    ValueTask<IReadOnlyDictionary<string, PermissionGrantState>> CheckAsync(
+        PermissionCheckContext context,
+        CancellationToken cancellationToken);
 }
 
 /// <summary>Answers permission questions for the ambient subject and tenant.</summary>

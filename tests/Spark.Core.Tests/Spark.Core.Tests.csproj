@@ -32,6 +32,7 @@
     <ProjectReference Include="..\..\src\Spark.Data\Spark.Data.csproj" />
     <ProjectReference Include="..\..\src\Spark.QuickSql\Spark.QuickSql.csproj" />
     <ProjectReference Include="..\..\src\Spark.Authorization.Abstractions\Spark.Authorization.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Spark.Authorization\Spark.Authorization.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- Tenant isolation has to be proven against a live database, not a mock of the ORM. -->

@@ -5,14 +5,24 @@ using Spark.Security;
 namespace Spark.AspNetCore.Security;
 
 /// <summary>Reads the current user from authenticated identities on the active HTTP request.</summary>
-public sealed class HttpContextCurrentUser(IHttpContextAccessor httpContextAccessor) : ICurrentUser
+/// <remarks>
+/// A flow without an authenticated HTTP principal falls back to the execution principal that host code
+/// declared, which is how background work and seed runs carry a subject. Neither path reads request
+/// headers, so a client cannot name the user it wants to be treated as.
+/// </remarks>
+public sealed class HttpContextCurrentUser : ICurrentUser
 {
-    private static readonly IEnumerable<Claim> EmptyClaims = Array.Empty<Claim>();
+    static readonly IReadOnlyList<ClaimsIdentity> NoIdentities = [];
 
-    private readonly IHttpContextAccessor accessor = httpContextAccessor
-        ?? throw new ArgumentNullException(nameof(httpContextAccessor));
+    readonly IHttpContextAccessor _httpContextAccessor;
+    readonly ISparkExecutionContext _executionContext;
 
-    private ClaimsPrincipal? Principal => accessor.HttpContext?.User;
+    /// <summary>Creates the current-user reader.</summary>
+    public HttpContextCurrentUser(IHttpContextAccessor httpContextAccessor, ISparkExecutionContext executionContext)
+    {
+        _httpContextAccessor = httpContextAccessor ?? throw new ArgumentNullException(nameof(httpContextAccessor));
+        _executionContext = executionContext ?? throw new ArgumentNullException(nameof(executionContext));
+    }
 
     public string? Id
         => FindClaim(ClaimTypes.NameIdentifier)
@@ -25,38 +35,93 @@ public sealed class HttpContextCurrentUser(IHttpContextAccessor httpContextAcces
             ?? FindClaim(ClaimTypes.Name)
             ?? FindClaim("preferred_username");
 
-    public bool IsAuthenticated => AuthenticatedIdentities().Any();
+    public bool IsAuthenticated => AuthenticatedIdentities().Count > 0;
 
     public IEnumerable<Claim> Claims
-        => Principal is null
-            ? EmptyClaims
-            : AuthenticatedIdentities().SelectMany(static identity => identity.Claims);
+    {
+        get
+        {
+            foreach (var identity in AuthenticatedIdentities())
+            {
+                foreach (var claim in identity.Claims)
+                {
+                    yield return claim;
+                }
+            }
+        }
+    }
 
     public bool IsInRole(string role)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(role);
-        return AuthenticatedIdentities().Any(identity => identity.HasClaim(identity.RoleClaimType, role));
+        foreach (var identity in AuthenticatedIdentities())
+        {
+            foreach (var claim in identity.FindAll(identity.RoleClaimType))
+            {
+                if (string.Equals(claim.Value, role, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     public string? FindClaim(string claimType)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(claimType);
-        return AuthenticatedIdentities()
-            .SelectMany(static identity => identity.Claims)
-            .FirstOrDefault(claim => string.Equals(claim.Type, claimType, StringComparison.Ordinal))
-            ?.Value;
+        foreach (var identity in AuthenticatedIdentities())
+        {
+            var claim = identity.FindFirst(claimType);
+            if (claim is not null)
+            {
+                return claim.Value;
+            }
+        }
+
+        return null;
     }
 
     public bool HasClaim(string claimType, string? value = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(claimType);
-        return AuthenticatedIdentities()
-            .SelectMany(static identity => identity.Claims)
-            .Any(claim => string.Equals(claim.Type, claimType, StringComparison.Ordinal)
-                && (value is null || string.Equals(claim.Value, value, StringComparison.Ordinal)));
+        foreach (var identity in AuthenticatedIdentities())
+        {
+            foreach (var claim in identity.FindAll(claimType))
+            {
+                if (value is null || string.Equals(claim.Value, value, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
-    private IEnumerable<ClaimsIdentity> AuthenticatedIdentities()
-        => Principal?.Identities.Where(static identity => identity.IsAuthenticated)
-            ?? Enumerable.Empty<ClaimsIdentity>();
+    IReadOnlyList<ClaimsIdentity> AuthenticatedIdentities()
+    {
+        var principal = _httpContextAccessor.HttpContext?.User;
+        if (principal is not null)
+        {
+            List<ClaimsIdentity>? authenticated = null;
+            foreach (var identity in principal.Identities)
+            {
+                if (identity.IsAuthenticated)
+                {
+                    (authenticated ??= []).Add(identity);
+                }
+            }
+
+            if (authenticated is not null)
+            {
+                return authenticated;
+            }
+        }
+
+        return _executionContext.Principal is { } execution
+            ? [execution.ToIdentity()]
+            : NoIdentities;
+    }
 }

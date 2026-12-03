@@ -1,6 +1,6 @@
 # Spark 模块化单体框架架构设计
 
-> 状态：架构持续演进；当前已实现 `Spark.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Spark.AspNetCore` 统一 HTTP envelope/全局异常处理、编译期动态 API endpoint 生成及其验证管线、可选 endpoint JSON 载荷加解密，以及模块化 OpenAPI/Scalar 集成。其余 HTTP 能力仍待实现。
+> 状态：架构持续演进；当前已实现 `Spark.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Spark.AspNetCore` 统一 HTTP envelope/全局异常处理、编译期动态 API endpoint 生成及其验证管线、可选 endpoint JSON 载荷加解密、模块化 OpenAPI/Scalar 集成、当前用户抽象、多租户解析与隔离、缓存抽象，以及权限策略/资源授权与显式执行主体。其余能力仍待实现。
 > 项目名称：Spark；框架模块、程序集和 NuGet 包统一使用 `Spark.*` 前缀。
 > 目标运行时：.NET 11，框架运行时项目以 `net11.0` 为基线。
 
@@ -572,7 +572,7 @@ if (app.Environment.IsDevelopment())
 - `SparkAspNetCoreModule` 将当前用户实现替换为 scoped `HttpContextCurrentUser`，只读取当前 `ClaimsPrincipal` 中通过认证的 identities；未认证 identity 上的 claims 及任意 request header 不会成为可信用户 ID。JWT Bearer 验证成功后 principal 才可信。
 - 用户档案（显示名、邮箱、状态等）和用户/角色的权威记录归 `Spark.Identity`；确需最新档案时通过 Identity/Application 查询，不把所有档案字段塞入 JWT 或每次解析 `ICurrentUser` 时隐式查库。
 - `ICurrentTenant` 独立归 `Spark.MultiTenancy`；tenant claim 可作为租户选择/一致性校验输入，但最终租户仍由已验证的租户解析流程确定。
-- 后台 job/消息没有 `HttpContext`，当前 HTTP accessor 会返回匿名身份；job 的显式系统主体/发起用户上下文注入仍需随后台作业执行 scope 实现，不能沿用上一个请求的 ambient user。
+- 后台 job/消息没有 `HttpContext`：`Spark.Security` 的 `SparkExecutionPrincipal` / `ISparkExecutionContext` 承载显式主体，`Spark.Authorization` 的 `ISparkExecutionScope` 让 job/consumer/seed 在同一执行流中声明主体与租户，并在退出时恢复原值。未声明主体时当前用户为匿名并 fail closed，不会沿用上一个请求或入队者的 ambient user；指定租户时会通过 `ITenantStore` 验证租户存在且启用。HTTP 请求优先使用已认证 identity，无已认证 identity 时回退到显式执行主体，任何请求头都不能声明主体。
 
 外部 OIDC/社交登录可作为后续认证 provider 扩展，不要求本次 v1 依赖 Identity 或实现完整 OAuth Authorization Server。
 
@@ -581,6 +581,8 @@ if (app.Environment.IsDevelopment())
 模块注册稳定权限定义（名称、描述、父级、默认值）；用户、角色、租户的授权判定通过统一授权服务。`Spark.Authorization.Abstractions` 定义策略/requirements 和资源授权契约；`Spark.Authorization` 实现 permission policy provider/handlers，并注册到标准 ASP.NET Core Authorization。动态 endpoint 把 policy name 作为 metadata，由 policy provider/handler 查询缓存/存储并执行身份、权限与租户成员关系检查；不额外拆 `Spark.AspNetCore.Authorization`。
 
 endpoint policy 适合在进入应用服务前验证通用权限；需要判断用户是否能访问某个具体订单/文件等资源时，应用服务必须先加载资源，再调用资源授权服务执行 resource-based authorization。不能仅凭 endpoint 上的 policy metadata 推断资源所有权已验证。
+
+当前实现中，模块通过 `IPermissionDefinitionProvider` 贡献权限目录，`PermissionDefinitionManager` 冻结目录并对重复名称报错；role/user value provider 批量查询 `IPermissionGrantStore`，显式拒绝覆盖任何授权。未注册 grant store 时默认拒绝。`AddSparkPermissionPolicies()` 包装已有 policy provider，把裸权限名解析为 policy 并注册 scoped handler；显式注册的同名 policy 优先。有效权限集按主体与租户缓存，缓存键含租户标识和失效代数；`InvalidateUserAsync` / `InvalidateTenantAsync` / `InvalidateAllAsync` 支持按主体、租户和全局失效。`ISparkResourceAuthorizationService` 按资源类型运行显式 evaluator，任一拒绝即拒绝，否则回退到 permission 判定；`SparkForbiddenException` 由 `Spark.AspNetCore` 映射为统一 403 envelope。
 
 缓存必须有权限变更失效机制；多租户权限查询以当前租户为边界。认证主体无效与已登录但无权限分别返回 401/403。管理员绕过不能由普通业务 claim 或请求参数触发，必须是显式授权代码路径并留下审计事件。
 

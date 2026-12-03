@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Spark.Authorization;
 using Spark.Validation;
 
 namespace Spark.AspNetCore.Http;
@@ -26,6 +27,19 @@ public sealed class SparkExceptionHandler(ILogger<SparkExceptionHandler> logger)
                 SparkValidationException.PublicMessage,
                 validationException.Errors,
                 cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+
+        if (exception is SparkForbiddenException forbidden)
+        {
+            // The exception's message is authored for public display; its reason and permission stay in
+            // server logs and audit records, never in a 403 envelope.
+            await SparkApiResponseWriter.WriteFailureAsync(
+                httpContext,
+                StatusCodes.Status403Forbidden,
+                forbidden.Code,
+                forbidden.Message,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
             return true;
         }
 

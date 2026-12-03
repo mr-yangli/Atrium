@@ -11,6 +11,7 @@
     </ProjectReference>
     <ProjectReference Include="..\Spark.Security\Spark.Security.csproj" />
     <ProjectReference Include="..\Spark.MultiTenancy\Spark.MultiTenancy.csproj" />
+    <ProjectReference Include="..\Spark.Authorization.Abstractions\Spark.Authorization.Abstractions.csproj" />
     <ProjectReference Include="..\Spark.Validation\Spark.Validation.csproj" />
   </ItemGroup>
   <Target Name="IncludeSparkGeneratorsInPackage" BeforeTargets="_GetPackageFiles">

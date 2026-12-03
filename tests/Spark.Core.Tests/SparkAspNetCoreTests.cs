@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Spark.AspNetCore;
 using Spark.AspNetCore.Http;
 using Spark.AspNetCore.Security;
+using Spark.Authorization;
 using Spark.Modularity;
 using Spark.Results;
 using Spark.Security;
@@ -132,6 +133,31 @@ public sealed class SparkAspNetCoreTests
         Assert.Equal("InternalServerError", root.GetProperty("code").GetString());
         Assert.Equal("trace-123", root.GetProperty("traceId").GetString());
         Assert.DoesNotContain("private database detail", root.GetRawText());
+    }
+
+    [Fact]
+    public async Task ExceptionHandler_MapsForbiddenExceptionTo403Envelope()
+    {
+        var context = new DefaultHttpContext();
+        context.TraceIdentifier = "trace-forbidden";
+        await using var body = new MemoryStream();
+        context.Response.Body = body;
+        var handler = new SparkExceptionHandler(NullLogger<SparkExceptionHandler>.Instance);
+
+        var handled = await handler.TryHandleAsync(
+            context,
+            new SparkForbiddenException("Authz.ResourceDenied", "Not allowed.", "Orders.Refund"),
+            CancellationToken.None);
+
+        Assert.True(handled);
+        Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
+        body.Position = 0;
+        using var document = await JsonDocument.ParseAsync(body);
+        var root = document.RootElement;
+        Assert.False(root.GetProperty("success").GetBoolean());
+        Assert.Equal("Authz.ResourceDenied", root.GetProperty("code").GetString());
+        Assert.Equal("Not allowed.", root.GetProperty("message").GetString());
+        Assert.Equal("trace-forbidden", root.GetProperty("traceId").GetString());
     }
 
     [Fact]
