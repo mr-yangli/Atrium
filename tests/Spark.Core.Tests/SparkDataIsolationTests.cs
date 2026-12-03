@@ -269,6 +269,59 @@ public sealed class SparkDataIsolationTests : IDisposable
         }));
     }
 
+    [Fact]
+    public async Task BulkUpdateOfForeignTenantRowIsRefused()
+    {
+        // Bulk writes bypass query filters, so the guard runs on the entity columns instead.
+        using var provider = await BuildProviderAsync();
+        await InsertAsync(provider, 1, "owned-by-one");
+        var foreign = (await ReadDocsAsync(provider, 1)).Single();
+
+        await Assert.ThrowsAsync<SparkTenantIsolationException>(() => ExecuteAsync(provider, 2, session =>
+            session.Orm.UpdateRange([foreign]).ExecuteBulkAsync()));
+
+        Assert.Equal(new[] { "owned-by-one" }, await ReadTitlesAsync(provider, 1));
+    }
+
+    [Fact]
+    public async Task RawSqlDoesNotInheritTheTenantFilter()
+    {
+        using var provider = await BuildProviderAsync();
+        await InsertAsync(provider, 1, "one");
+        await InsertAsync(provider, 2, "two");
+
+        // This is the boundary the framework cannot close: hand written SQL carries no ambient
+        // predicate, so any statement touching tenant tables must name the tenant itself.
+        var rows = await QueryAsync(provider, 1, session => session.Orm.Ado
+            .QueryAsync<RawTitle>("SELECT \"Title\" FROM \"TestDoc\""));
+        Assert.Equal(new[] { "one", "two" }, rows.Select(static row => row.Title).OrderBy(static value => value).ToArray());
+
+        await ExecuteAsync(provider, 1, session => session.Orm.Ado
+            .ExecuteNonQueryAsync("UPDATE \"TestDoc\" SET \"Title\" = @title", new { title = "flattened" }));
+        Assert.Equal(new[] { "flattened" }, await ReadTitlesAsync(provider, 1));
+        Assert.Equal(new[] { "flattened" }, await ReadTitlesAsync(provider, 2));
+    }
+
+    [Fact]
+    public async Task RawSqlWithExplicitTenantPredicateStaysScoped()
+    {
+        using var provider = await BuildProviderAsync();
+        await InsertAsync(provider, 1, "one");
+        await InsertAsync(provider, 2, "two");
+
+        await ExecuteAsync(provider, 1, session => session.Orm.Ado.ExecuteNonQueryAsync(
+            "UPDATE \"TestDoc\" SET \"Title\" = @title WHERE \"TenantId\" = @tenantId",
+            new { title = "scoped", tenantId = 1 }));
+
+        Assert.Equal(new[] { "scoped" }, await ReadTitlesAsync(provider, 1));
+        Assert.Equal(new[] { "two" }, await ReadTitlesAsync(provider, 2));
+    }
+
+    sealed class RawTitle
+    {
+        public string Title { get; set; } = string.Empty;
+    }
+
     static string TempPath() => Path.Combine(Path.GetTempPath(), $"spark-{Guid.NewGuid():N}.db");
 
     static void TryDelete(string path)

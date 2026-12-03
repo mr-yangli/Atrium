@@ -27,12 +27,13 @@
 ## Phase 3 — 安全、身份、授权与多租户
 
 - [x] 建立 `Spark.Security` 的 `ICurrentUser` 契约、匿名默认值及只读取已认证 claims 的 ASP.NET Core scoped 实现。
-- [ ] 实现用户、角色、权限和 refresh token 数据模型及服务。
-- [ ] 实现 JWT Bearer 接入、自定义 token 签发与 refresh token 生命周期。
+- [x] 实现用户、角色、权限和 refresh token 数据模型及服务（QuickSql 表、PBKDF2-SHA256 内嵌迭代数的散列、锁定/禁用、`OwnerKey` 复合唯一索引）。
+- [x] 实现 JWT Bearer 接入、自定义 token 签发与 refresh token 生命周期（kid 轮换、HS256 锁算法、单次轮换与 family 重放撤销、生成的 login/refresh/logout 端点与 OpenAPI security scheme）。
 - [x] 实现权限策略、资源授权及后台作业显式执行主体上下文。
 - [x] 实现租户解析、验证、上下文及共享库/独立库路由策略。
 - [x] 覆盖跨租户读取、链式更新/删除、跟踪保存与每租户独立库路由的边界测试。
-- [ ] 覆盖批量写与原生 SQL 旁路的租户策略与测试。
+- [x] 覆盖批量写与原生 SQL 旁路的租户策略与测试（`UpdateRange` 跨租户被拒；`orm.Ado` 不继承过滤器已由测试固定，规则是手写语句必须自带租户谓词）。
+- [ ] 为 host 管理/迁移提供显式受控的跨租户执行 API，替代直接拼原生 SQL。
 
 ## Phase 4 — QuickSql、UoW、事件、审计与设置
 

@@ -1,6 +1,6 @@
 # Spark 模块化单体框架架构设计
 
-> 状态：架构持续演进；当前已实现 `Spark.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Spark.AspNetCore` 统一 HTTP envelope/全局异常处理、编译期动态 API endpoint 生成及其验证管线、可选 endpoint JSON 载荷加解密、模块化 OpenAPI/Scalar 集成、当前用户抽象、多租户解析与隔离、缓存抽象、权限策略/资源授权与显式执行主体、QuickSql 上的显式工作单元/事务边界，以及与 UoW 同事务提交的 QuickSql 幂等存储。其余能力仍待实现。
+> 状态：架构持续演进；当前已实现 `Spark.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Spark.AspNetCore` 统一 HTTP envelope/全局异常处理、编译期动态 API endpoint 生成及其验证管线、可选 endpoint JSON 载荷加解密、模块化 OpenAPI/Scalar 集成、当前用户抽象、多租户解析与隔离、缓存抽象、权限策略/资源授权与显式执行主体、`Spark.Identity` 的用户/角色/权限授予/refresh token 数据与服务（PBKDF2-SHA256 可升级散列、锁定与禁用、单次轮换与重放撤销）、`Spark.Authentication.Jwt` 的签发/Bearer 校验/登录刷新登出端点、QuickSql 上的显式工作单元/事务边界，以及与 UoW 同事务提交的 QuickSql 幂等存储。其余能力仍待实现。
 > 项目名称：Spark；框架模块、程序集和 NuGet 包统一使用 `Spark.*` 前缀。
 > 目标运行时：.NET 11，框架运行时项目以 `net11.0` 为基线。
 
@@ -208,9 +208,9 @@ framework/
 | `Spark.QuickSql` | 根级 QuickSql DI 注册、仓储适配、过滤/种子接线、租户路由、session/事务实现；每个 ORM 路由组只注册一次 | Data、Uow、QuickSql、QuickId；`QuickSql.Generators` 作为 Analyzer |
 | `Spark.Security` | 当前用户与主体/声明约定；不存用户资料 | Core |
 | `Spark.Identity` | 自有用户、角色、凭证、成员关系与 refresh token 数据 | Security、MultiTenancy.Abstractions、QuickSql |
-| `Spark.Authentication.Jwt` | JWT Bearer 验证、token/refresh 生命周期 | Security、Identity、ASP.NET Core JWT Bearer |
+| `Spark.Authentication.Jwt` | JWT Bearer 验证、token/refresh 生命周期、登录/刷新/登出端点 | Security、Identity、ASP.NET Core JWT Bearer；端点与文档方案另需 AspNetCore、AspNetCore.Scalar |
 | `Spark.Authorization.Abstractions` | 权限、policy/requirements、资源授权契约与 `AuthorizeAttribute` | Core、Security、MultiTenancy.Abstractions、Microsoft Authorization |
-| `Spark.Authorization` | permission policy provider/handlers、角色/用户/租户检查 | Authorization.Abstractions、Identity、MultiTenancy、Caching |
+| `Spark.Authorization` | permission policy provider/handlers、角色/用户检查、执行主体作用域 | Authorization.Abstractions、Security、MultiTenancy.Abstractions、Caching；授权数据经 `IPermissionGrantStore` 契约提供，不直接引用 Identity |
 | `Spark.MultiTenancy.Abstractions` / `Spark.MultiTenancy` | 当前租户契约；租户解析、租户配置与成员校验 | Core；实现依赖 Security |
 | `Spark.Caching` / `Spark.Caching.QuickRedis` | 本地缓存契约/默认实现；按需启用跨实例 QuickRedis provider | Core；Redis provider 依赖 QuickRedis |
 | `Spark.Localization` | 资源、文化查找与回退 | Core |
@@ -237,7 +237,8 @@ Application.Contracts -> Domain.Shared + Authorization.Abstractions + HttpApi.Ab
 Application           -> Application.Contracts + Domain + Validation + ObjectMapping + Uow
 QuickSql adapter      -> Domain contracts + Data + Uow
 Identity              -> Security + MultiTenancy.Abstractions + QuickSql
-Authorization         -> Authorization.Abstractions + Identity + MultiTenancy + Caching
+Authorization         -> Authorization.Abstractions + Security + MultiTenancy.Abstractions + Caching
+Identity                -> Authorization.Abstractions (implements IPermissionGrantStore) + Security + MultiTenancy.Abstractions + QuickSql
 HttpApi Host          -> HttpApi + Authentication.Jwt + Authorization + MultiTenancy + QuickSql
 EventBus.QuickSql     -> EventBus.Abstractions + QuickSql + Uow
 EventBus.RabbitMq     -> EventBus.Abstractions
@@ -575,6 +576,10 @@ if (app.Environment.IsDevelopment())
 - `ICurrentTenant` 独立归 `Spark.MultiTenancy`；tenant claim 可作为租户选择/一致性校验输入，但最终租户仍由已验证的租户解析流程确定。
 - 后台 job/消息没有 `HttpContext`：`Spark.Security` 的 `SparkExecutionPrincipal` / `ISparkExecutionContext` 承载显式主体，`Spark.Authorization` 的 `ISparkExecutionScope` 让 job/consumer/seed 在同一执行流中声明主体与租户，并在退出时恢复原值。未声明主体时当前用户为匿名并 fail closed，不会沿用上一个请求或入队者的 ambient user；指定租户时会通过 `ITenantStore` 验证租户存在且启用。HTTP 请求优先使用已认证 identity，无已认证 identity 时回退到显式执行主体，任何请求头都不能声明主体。
 
+当前实现中，账号数据由 `Spark.Identity` 的 QuickSql 表承载：`SparkUser` / `SparkRole` / `SparkUserRole` / `SparkPermissionGrant` / `SparkRefreshToken`，主键由 QuickId 雪花分配（`ISparkIdGenerator` 契约在 `Spark.Core`，workerId 来自 `SparkIdentityOptions`）。唯一性不用可空的 `TenantId` 列表达，而是由框架维护的非空 `OwnerKey`（`t:{tenantId}` 或 `host`）与归一化名字组成复合唯一索引，避免各数据库对 NULL 唯一语义不一致。`SparkPasswordHasher` 使用 PBKDF2-SHA256，散列串内嵌版本与迭代次数，因此上调工作因子只影响下一次改密并可回报 `SuccessNeedsRehash`；失败计数达阈值写 `LockoutEnd`，禁用账号或改密都会轮换 `SecurityStamp`。凭据校验对"用户不存在"与"密码错误"返回同一码，锁定与禁用另有可区分的码。
+
+`Spark.Authentication.Jwt` 侧：`SparkJwtOptions.Validate()` 在启动时要求 issuer/audience、恰好一枚可签发密钥、HMAC 密钥不少于 32 字节、access token 不超过 1 小时、clock skew 不超过 5 分钟；`kid` 取自密钥标识，`ValidAlgorithms` 锁死 HS256（拒 `alg=none` 与算法替换），处于有效期窗口内的全部密钥参与验签以支持轮换重叠。Bearer 参数经 `AddOptions<JwtBearerOptions>(scheme).Configure<ISparkAccessTokenIssuer>` 注册，避免与宿主的 options 注册顺序竞争；`MapInboundClaims = false` 保持签发声明原样。登录/刷新/登出端点由生成器产出 `MapSparkAuthenticationJwtApplicationEndpoints()`，认证拒绝走显式 401/403/423 状态而不是伪装成 200 的 envelope。refresh token 只存 SHA-256 摘要并记录 `FamilyId`：兑现即写 `ReplacedByHash`，再出现已替换的行即判定重放并撤销整条链；账号 stamp 变化、禁用或删除同样终止该链。安全方案由 `SparkJwtOpenApiSecurityScheme` 贡献给文档，与实际校验方案一致。
+
 外部 OIDC/社交登录可作为后续认证 provider 扩展，不要求本次 v1 依赖 Identity 或实现完整 OAuth Authorization Server。
 
 ### 7.2 Permission 模块
@@ -599,6 +604,8 @@ endpoint policy 适合在进入应用服务前验证通用权限；需要判断�
 
 租户上下文是 request/job scope 中的不可变值，记录解析来源与验证结果。请求体里的 `TenantId` 不是可信数据；普通应用服务不接受它覆盖当前租户。Host 管理操作和跨租户任务通过单独、显式、可审计的系统执行上下文完成。
 
+当前实现中，`Spark.MultiTenancy.Abstractions` 提供 `ICurrentTenant`（AsyncLocal、同步 `Change` 作用域、默认 host）、`TenantInfo` / `TenantStorageMode`、`ITenantStore`、`ITenantResolveContributor` 与记录来源和校验结果的 `ITenantResolutionContext`；`SparkMultiTenancyOptions` 持有租户注册和 `DomainMappings`，`AllowClientTenantSelection` 默认关闭。`SparkTenantResolver` 先按注册顺序跑 contributor（受信域名 → header/query），再叠加令牌的 tenant claim：claim 可以填补请求未选择的租户，任何与 claim 不一致的候选（包括显式 host 结局）都判为拒绝；header/query 候选必须有已认证主体并通过 `ITenantMemberValidator`。`Spark.AspNetCore` 的 `UseSparkTenantResolution()` 在认证之后应用租户，被拒绝的请求直接返回 403 `Tenants.NotPermitted`，不会退回 host 作用域而扩大可见范围；启用客户端选租户但没有注册真实成员校验器会在启动期失败，`Spark.Identity` 的 `SparkTenantMemberValidator` 以账号归属回答该问题，并在校验时临时进入候选租户的 scope 以便独立库正确路由。
+
 ### 8.2 数据库策略
 
 租户注册信息包含存储模式：
@@ -615,6 +622,10 @@ QuickSql 的 `AddQuickSqlOrm` 支持 scoped ORM、按 scope 解析连接串的 f
 - 对 `SaveChanges` / bulk / 原生 SQL 等旁路建立明确策略，保证写入实体 TenantId 与当前租户一致，并约束更新目标范围。
 - 对跨租户系统工作提供单独的受控 API，不复用普通租户仓储的忽略过滤器能力。
 - 建立针对所有实体写出口的 tenant isolation 测试；无法保证的 QuickSql 操作应在框架表面拒绝或明确要求开发者显式处理。
+
+已落地的接线：`AddSparkQuickSqlOrm` 在每个 scoped ORM 的 `AfterBuild` 中以接口键 `ITenantEntity` 注册 `mandatory: true` 过滤器（`IgnoreQueryFilters()` 压不住），并按 ambient tenant 解析连接串；`DatabasePerTenant` 租户缺连接串时抛错，绝不回落到共享库。由于全局过滤器不管 `SaveChanges` 与批量，`SparkDbContext` 在调用基类保存前统一走 change tracker，完成租户归属赋值、审计列落写（并显式标脏，否则不会进 `SET`）与跨租户写拒绝（`SparkTenantIsolationException`）；链式写侧由 `AuditValue` 逐列承担同一规则。测试覆盖读、链式更新/删除、跟踪 insert/update、`UpdateRange` 批量、host 与租户作用域、以及每租户独立库路由。
+
+唯一未闭合的旁路是 `orm.Ado` 手写 SQL：它不继承任何过滤器，已有测试把这条边界固定下来（未带租户谓词的 `UPDATE` 会跨租户生效）。因此框架口径是——触碰租户表的原生语句必须自带 `TenantId` 参数化谓词；需要跨租户的系统工作在后续提供的受控 API 中显式进行，而不是复用普通租户仓储。
 
 ### 8.3 跨数据库边界
 
@@ -769,7 +780,7 @@ QuickSql 已有实体源生成器与 AOT-safe 注册入口，但其文档给出�
 
 ## 13. 概念性使用方式
 
-Program.cs 保持 ABP 风格的薄启动入口：创建 Host、指定唯一根模块、构建和运行。业务模块与 provider 组合放在 `OrdersHttpApiHostModule`，不在启动文件里铺开一串 `AddXxx` 配置。模块注册、Options 配置和首版生成 endpoint mapping 已实现；Scalar 尚未实现。
+Program.cs 保持 ABP 风格的薄启动入口：创建 Host、指定唯一根模块、构建和运行。业务模块与 provider 组合放在 `OrdersHttpApiHostModule`，不在启动文件里铺开一串 `AddXxx` 配置。模块注册、Options 配置、生成 endpoint mapping、OpenAPI 聚合与 Scalar 文档已实现；示例 quick-start 仍待补。
 
 ```csharp
 using Spark.Modularity;
@@ -791,7 +802,7 @@ app.MapAcmeShopOrdersHttpApiApplicationEndpoints();
 await app.RunAsync();
 ```
 
-`AddSparkApplication` 注册的 hosted service 会在 Host 启动时初始化模块，并在关闭时逆序清理；标准 Options 启动校验在 hosted service 启动前执行。`AddSparkOptions<TOptions>(configuration)` 默认使用类型名去掉末尾 `Options` 作为 section（如 `MinioOptions` → `Minio`），也可传入显式 section name。`SparkError` / `SparkResult<T>` 提供与 HTTP envelope 无关的应用错误结果；HTTP 层可用 `ToApiResult` 转换。`OrdersHttpApiHostModule` 作为组合根依赖业务模块、`SparkAspNetCoreModule` 及所选 provider。动态 API 生成器需由 consumer 的 analyzer/package 引入；服务实现由业务模块注册，认证/授权 middleware 由 Host 配置。Scalar 接入仍待实现。宿主配置仍来自标准 .NET configuration 和环境变量，不把业务装配逻辑塞回 Program.cs。
+`AddSparkApplication` 注册的 hosted service 会在 Host 启动时初始化模块，并在关闭时逆序清理；标准 Options 启动校验在 hosted service 启动前执行。`AddSparkOptions<TOptions>(configuration)` 默认使用类型名去掉末尾 `Options` 作为 section（如 `MinioOptions` → `Minio`），也可传入显式 section name。`SparkError` / `SparkResult<T>` 提供与 HTTP envelope 无关的应用错误结果；HTTP 层可用 `ToApiResult` 转换。`OrdersHttpApiHostModule` 作为组合根依赖业务模块、`SparkAspNetCoreModule` 及所选 provider。动态 API 生成器需由 consumer 的 analyzer/package 引入；服务实现由业务模块注册，认证/授权 middleware 由 Host 配置（顺序见 §6.2：`UseAuthentication` → `UseSparkTenantResolution` → `UseAuthorization`）。JWT 认证模块已注册 Bearer 方案与文档 security scheme，权限名到 policy 的映射由 Host 调 `AddSparkPermissionPolicies()` 显式启用。宿主配置仍来自标准 .NET configuration 和环境变量，不把业务装配逻辑塞回 Program.cs。
 
 应用服务概念示例：
 
