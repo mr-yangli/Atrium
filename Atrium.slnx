@@ -10,6 +10,7 @@
   <Project Path="src/Atrium.MultiTenancy/Atrium.MultiTenancy.csproj" />
   <Project Path="src/Atrium.Caching/Atrium.Caching.csproj" />
   <Project Path="src/Atrium.Caching.QuickRedis/Atrium.Caching.QuickRedis.csproj" />
+  <Project Path="src/Atrium.AuditLogging/Atrium.AuditLogging.csproj" />
   <Project Path="src/Atrium.EventBus.Abstractions/Atrium.EventBus.Abstractions.csproj" />
   <Project Path="src/Atrium.EventBus.Local/Atrium.EventBus.Local.csproj" />
   <Project Path="src/Atrium.Data/Atrium.Data.csproj" />
