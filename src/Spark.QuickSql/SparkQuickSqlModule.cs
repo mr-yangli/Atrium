@@ -29,7 +29,11 @@ public sealed class SparkQuickSqlModule : SparkModule
     public override void ConfigureServices(SparkModuleContext context)
     {
         context.Services.AddOptions<SparkQuickSqlOptions>();
-        context.Services.TryAddScoped<ISparkUnitOfWorkManager, SparkQuickSqlUnitOfWorkManager>();
+        // Logging is resolved optionally: a host without a pipeline still learns about post-commit
+        // failures because the unit of work rethrows them to the caller.
+        context.Services.TryAddScoped<ISparkUnitOfWorkManager>(static provider => new SparkQuickSqlUnitOfWorkManager(
+            provider.GetRequiredService<global::QuickSql.QuickSqlOrm>(),
+            provider.GetService<Microsoft.Extensions.Logging.ILogger<SparkQuickSqlUnitOfWork>>()));
 
         // Scoped so the audit entry names the request or job that opened the boundary.
         context.Services.TryAddScoped<ISparkCrossTenantScope, SparkCrossTenantScope>();

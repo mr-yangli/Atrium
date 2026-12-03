@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Spark.EventBus.Abstractions</PackageId>
+    <Description>Domain event contracts for Spark.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Spark.Core\Spark.Core.csproj" />
+  </ItemGroup>
+</Project>

@@ -10,6 +10,8 @@
   <Project Path="src/Spark.MultiTenancy/Spark.MultiTenancy.csproj" />
   <Project Path="src/Spark.Caching/Spark.Caching.csproj" />
   <Project Path="src/Spark.Caching.QuickRedis/Spark.Caching.QuickRedis.csproj" />
+  <Project Path="src/Spark.EventBus.Abstractions/Spark.EventBus.Abstractions.csproj" />
+  <Project Path="src/Spark.EventBus.Local/Spark.EventBus.Local.csproj" />
   <Project Path="src/Spark.Data/Spark.Data.csproj" />
   <Project Path="src/Spark.Uow/Spark.Uow.csproj" />
   <Project Path="src/Spark.Idempotency/Spark.Idempotency.csproj" />

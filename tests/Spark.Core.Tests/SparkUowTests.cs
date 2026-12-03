@@ -261,6 +261,56 @@ public sealed class SparkUowTests : IDisposable
         public DbSet<TestDoc> Docs => Set<TestDoc>();
     }
 
+    [Fact]
+    public async Task CommitWithoutPreCommitWorkSavesEachParticipantOnce()
+    {
+        // A second save pass exists to flush what pre-commit callbacks wrote. Running it unconditionally
+        // would replay one-shot participants, such as an idempotency completion that checks its lease.
+        using var provider = await BuildProviderAsync();
+        using var scope = provider.CreateScope();
+        var manager = scope.ServiceProvider.GetRequiredService<ISparkUnitOfWorkManager>();
+        var participant = new CountingParticipant();
+
+        await using (var unitOfWork = manager.Begin())
+        {
+            unitOfWork.Enlist(participant);
+            await unitOfWork.CommitAsync();
+        }
+
+        Assert.Equal(1, participant.Saves);
+    }
+
+    [Fact]
+    public async Task PreCommitWorkSavesParticipantsAgainSoItsWritesCommit()
+    {
+        using var provider = await BuildProviderAsync();
+        using var scope = provider.CreateScope();
+        var manager = scope.ServiceProvider.GetRequiredService<ISparkUnitOfWorkManager>();
+        var participant = new CountingParticipant();
+
+        await using (var unitOfWork = manager.Begin())
+        {
+            unitOfWork.Enlist(participant);
+            unitOfWork.AddPreCommit(static _ => ValueTask.CompletedTask);
+            await unitOfWork.CommitAsync();
+        }
+
+        Assert.Equal(2, participant.Saves);
+    }
+
+    sealed class CountingParticipant : ISparkUnitOfWorkParticipant
+    {
+        public int Saves { get; private set; }
+
+        public ValueTask SaveChangesAsync(CancellationToken cancellationToken)
+        {
+            Saves++;
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask RollbackAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
+    }
+
     sealed class ThrowingParticipant : ISparkUnitOfWorkParticipant
     {
         public bool RolledBack { get; private set; }

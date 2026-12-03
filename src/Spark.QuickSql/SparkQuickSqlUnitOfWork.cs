@@ -1,5 +1,6 @@
 using System.Data;
 using System.Runtime.ExceptionServices;
+using Microsoft.Extensions.Logging;
 using System.Threading;
 using QuickSql;
 using QuickSql.Transactions;
@@ -16,7 +17,9 @@ namespace Spark.QuickSql;
 /// longer be visible. Pinning to the scoped ORM makes every participating context join the same
 /// transaction, because QuickSql's <c>SaveChanges</c> resolves the transaction from that ORM.
 /// </remarks>
-internal sealed class SparkQuickSqlUnitOfWorkManager(QuickSqlOrm orm) : ISparkUnitOfWorkManager
+internal sealed class SparkQuickSqlUnitOfWorkManager(
+    QuickSqlOrm orm,
+    ILogger<SparkQuickSqlUnitOfWork>? logger) : ISparkUnitOfWorkManager
 {
     SparkQuickSqlUnitOfWork? _current;
     bool _begun;
@@ -47,7 +50,7 @@ internal sealed class SparkQuickSqlUnitOfWorkManager(QuickSqlOrm orm) : ISparkUn
             ? BeginWithoutAmbientFlow(options.IsolationLevel)
             : null;
 
-        _current = new SparkQuickSqlUnitOfWork(options, transaction, OnCompleted);
+        _current = new SparkQuickSqlUnitOfWork(options, transaction, OnCompleted, LogPostCommitFailure);
         return _current;
     }
 
@@ -57,6 +60,21 @@ internal sealed class SparkQuickSqlUnitOfWorkManager(QuickSqlOrm orm) : ISparkUn
         {
             return orm.BeginSessionTransaction(isolationLevel);
         }
+    }
+
+    void LogPostCommitFailure(Exception exception)
+    {
+        // A host without a logging pipeline must still hear about it: the commit already landed, so
+        // dropping the failure would hide work that needs retry or reconciliation.
+        if (logger is null)
+        {
+            ExceptionDispatchInfo.Capture(exception).Throw();
+        }
+
+        logger.LogError(
+            exception,
+            "A post-commit callback failed after the unit of work committed. " +
+            "The data is durable, so this work needs retry or reconciliation.");
     }
 
     void OnCompleted(SparkQuickSqlUnitOfWork unitOfWork)
@@ -72,9 +90,12 @@ internal sealed class SparkQuickSqlUnitOfWorkManager(QuickSqlOrm orm) : ISparkUn
 internal sealed class SparkQuickSqlUnitOfWork(
     SparkUnitOfWorkOptions options,
     IQuickSqlTransaction? transaction,
-    Action<SparkQuickSqlUnitOfWork> onCompleted) : ISparkUnitOfWork
+    Action<SparkQuickSqlUnitOfWork> onCompleted,
+    Action<Exception> onPostCommitFailure) : ISparkUnitOfWork
 {
     readonly List<ISparkUnitOfWorkParticipant> _participants = [];
+    readonly List<Func<CancellationToken, ValueTask>> _preCommit = [];
+    readonly List<Func<CancellationToken, ValueTask>> _postCommit = [];
 
     /// <inheritdoc />
     public SparkUnitOfWorkOptions Options { get; } = options;
@@ -124,6 +145,20 @@ internal sealed class SparkQuickSqlUnitOfWork(
         {
             cancellationToken.ThrowIfCancellationRequested();
             await SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+            // Pre-commit work can write, so participants save a second time inside the same transaction.
+            // Without any callback there is nothing new to flush, and re-running a participant's save would
+            // replay one-shot work such as an idempotency completion.
+            if (_preCommit.Count > 0)
+            {
+                foreach (var callback in _preCommit)
+                {
+                    await callback(cancellationToken).ConfigureAwait(false);
+                }
+
+                await SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
             transaction?.Commit();
             IsCommitted = true;
@@ -146,6 +181,41 @@ internal sealed class SparkQuickSqlUnitOfWork(
         {
             Complete();
         }
+
+        if (!IsCommitted)
+        {
+            return;
+        }
+
+        // The commit is already durable: a callback failure is reported, never turned back into an error
+        // that would invite the caller to repeat work that has happened.
+        foreach (var callback in _postCommit)
+        {
+            try
+            {
+                await callback(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                onPostCommitFailure(exception);
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public void AddPreCommit(Func<CancellationToken, ValueTask> callback)
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        ThrowIfCompleted();
+        _preCommit.Add(callback);
+    }
+
+    /// <inheritdoc />
+    public void AddPostCommit(Func<CancellationToken, ValueTask> callback)
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        ThrowIfCompleted();
+        _postCommit.Add(callback);
     }
 
     /// <inheritdoc />

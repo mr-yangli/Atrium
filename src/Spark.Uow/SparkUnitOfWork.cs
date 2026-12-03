@@ -65,6 +65,29 @@ public interface ISparkUnitOfWork : IAsyncDisposable
     /// their writes, so this call only discards pending in-memory state.
     /// </remarks>
     ValueTask RollbackAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Registers work that runs inside the transaction: after every participant has saved, before commit,
+    /// followed by a second save pass so writes made here commit with the unit of work.
+    /// </summary>
+    /// <remarks>
+    /// Use this for local domain event handling, where the handler's own writes must either all persist or
+    /// all disappear with the rollback. A rollback after these callbacks ran leaves no trace in the store,
+    /// so anything already sent outside the database would be a lie — that belongs in
+    /// <see cref="AddPostCommit"/>.
+    /// </remarks>
+    void AddPreCommit(Func<CancellationToken, ValueTask> callback);
+
+    /// <summary>
+    /// Registers work that runs only after the transaction committed successfully.
+    /// </summary>
+    /// <remarks>
+    /// Failures here are reported by the implementation rather than thrown to the caller: the data is
+    /// already durable, and turning a completed commit into an error invites the caller to repeat work
+    /// that has happened. Handlers must therefore be idempotent or reconcilable — cache invalidation,
+    /// retryable outbox pickup, or an explicit compensation path.
+    /// </remarks>
+    void AddPostCommit(Func<CancellationToken, ValueTask> callback);
 }
 
 /// <summary>Opens and exposes the unit of work for the current scope.</summary>

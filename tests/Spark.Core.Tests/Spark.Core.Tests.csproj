@@ -29,6 +29,8 @@
     <ProjectReference Include="..\..\src\Spark.Caching.QuickRedis\Spark.Caching.QuickRedis.csproj" />
     <ProjectReference Include="..\..\src\Spark.Data\Spark.Data.csproj" />
     <ProjectReference Include="..\..\src\Spark.Uow\Spark.Uow.csproj" />
+    <ProjectReference Include="..\..\src\Spark.EventBus.Abstractions\Spark.EventBus.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Spark.EventBus.Local\Spark.EventBus.Local.csproj" />
     <ProjectReference Include="..\..\src\Spark.Idempotency\Spark.Idempotency.csproj" />
     <ProjectReference Include="..\..\src\Spark.Idempotency.QuickSql\Spark.Idempotency.QuickSql.csproj" />
     <ProjectReference Include="..\..\src\Spark.QuickSql\Spark.QuickSql.csproj" />
