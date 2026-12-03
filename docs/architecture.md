@@ -204,6 +204,8 @@ framework/
 
 ### 4.1 命名约定
 
+**为什么是 Atrium（2026-12-03 定名）**：本框架原名 Spark，实测发现 `Spark.Core`、`Spark.AspNetCore` 已被 nuget.org 上他人占用，而候选品牌写法 `Spark:` 不成立——NuGet 包 ID 只允许字母、数字、`.`、`-`（实测 `dotnet pack` 直接报"包含无效字符"），`:` 同时在 Windows 文件名与 C# 标识符里非法。故整体改用单一新词 **Atrium**：建筑学里"一个屋顶下围绕共享中庭排列的多个房间"，正是模块化单体的定义，且在 nuget.org 上整条 `Atrium.*` 命名空间为空（`Keystone`/`Anvil`/`Bedrock`/`Meridian`/`Wildfire`/`Beacon`/`Blaze` 等备选裸词均已被占）。历史上叫过 Spark 的痕迹应已全部清除，发现残留请一并改掉。
+
 命名按 ABP 常用的“框架前缀 + 模块名 + provider/layer 后缀”收敛，先保证项目名、命名空间和模块类名一一对应：
 
 - 框架项目/包使用 `Atrium.<Module>`；可替换实现使用 `Atrium.<Capability>.<Provider>`，如 provider-neutral `Atrium.Data` 与 `Atrium.Uow` 配合 `Atrium.QuickSql`，以及 `Atrium.Caching` + `Atrium.Caching.QuickRedis`、`Atrium.Localization`、`Atrium.EventBus.RabbitMq`、`Atrium.BlobStoring.Minio`。
