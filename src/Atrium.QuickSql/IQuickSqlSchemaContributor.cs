@@ -1,5 +1,8 @@
 using QuickSql;
 
+using Atrium.Conventions;
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Atrium.QuickSql;
 
 /// <summary>
@@ -11,6 +14,7 @@ namespace Atrium.QuickSql;
 /// the rest. Registration is metadata only: a contributor must not open a connection or emit DDL, and it
 /// does not decide which database the entities live in.
 /// </remarks>
+[AtriumCollectionContract(ServiceLifetime.Singleton)]
 public interface IQuickSqlSchemaContributor
 {
     /// <summary>Registers the module's entity types on the ORM entity registry.</summary>

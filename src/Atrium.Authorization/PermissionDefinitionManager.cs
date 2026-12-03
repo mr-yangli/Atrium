@@ -1,3 +1,6 @@
+using Atrium.Conventions;
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Atrium.Authorization;
 
 /// <summary>Aggregates the permission definitions contributed by the module graph.</summary>
@@ -6,6 +9,7 @@ namespace Atrium.Authorization;
 /// the first authorization attempt with a clear message, instead of resolving to a policy that silently
 /// denies everyone.
 /// </remarks>
+[AtriumRegisterServices(ServiceLifetime.Singleton)]
 public sealed class PermissionDefinitionManager : IPermissionDefinitionManager
 {
     readonly Dictionary<string, PermissionDefinition> _permissions;

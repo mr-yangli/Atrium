@@ -44,20 +44,11 @@ public sealed class AtriumAuthorizationModule : AtriumModule
                 "AtriumAuthorizationOptions requires a positive CacheDuration.")
             .ValidateOnStart();
 
-        services.TryAddSingleton<IPermissionDefinitionManager, PermissionDefinitionManager>();
         services.TryAddSingleton<AtriumPermissionCache>();
         services.TryAddSingleton<IAtriumPermissionCache>(
             static provider => provider.GetRequiredService<AtriumPermissionCache>());
         services.TryAddSingleton<IAtriumPermissionCacheInvalidator>(
             static provider => provider.GetRequiredService<AtriumPermissionCache>());
-        services.TryAddSingleton<IAtriumPermissionGrantPolicy, AtriumPermissionGrantPolicy>();
-        services.TryAddScoped<IAtriumPermissionChecker, AtriumPermissionChecker>();
-        services.TryAddScoped<IAtriumResourceAuthorizationService, AtriumResourceAuthorizationService>();
-        services.TryAddScoped<IAtriumExecutionScope, AtriumExecutionScope>();
         services.TryAddScoped<IPermissionGrantStore, EmptyPermissionGrantStore>();
-        services.TryAddEnumerable(
-            ServiceDescriptor.Scoped<IPermissionValueProvider, RolePermissionValueProvider>());
-        services.TryAddEnumerable(
-            ServiceDescriptor.Scoped<IPermissionValueProvider, UserPermissionValueProvider>());
     }
 }

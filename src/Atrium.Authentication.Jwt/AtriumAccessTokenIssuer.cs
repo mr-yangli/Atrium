@@ -7,9 +7,13 @@ using Atrium.Identity;
 using Atrium.MultiTenancy;
 using Atrium.Security;
 
+using Atrium.Conventions;
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Atrium.Authentication.Jwt;
 
 /// <inheritdoc />
+[AtriumRegisterServices(ServiceLifetime.Singleton)]
 public sealed class AtriumAccessTokenIssuer : IAtriumAccessTokenIssuer
 {
     const string RoleClaimType = "role";

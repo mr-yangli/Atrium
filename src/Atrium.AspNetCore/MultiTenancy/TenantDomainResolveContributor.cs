@@ -3,6 +3,9 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Atrium.MultiTenancy;
 
+using Atrium.Conventions;
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Atrium.AspNetCore.MultiTenancy;
 
 /// <summary>
@@ -12,6 +15,7 @@ namespace Atrium.AspNetCore.MultiTenancy;
 /// Only hosts listed in <see cref="AtriumMultiTenancyOptions.DomainMappings"/> are considered, so an
 /// attacker controlled <c>Host</c> header cannot select a tenant.
 /// </remarks>
+[AtriumRegisterServices(Order = 0)]
 public sealed class TenantDomainResolveContributor(
     IHttpContextAccessor httpContextAccessor,
     IOptions<AtriumMultiTenancyOptions> options,

@@ -1,9 +1,13 @@
 using System.Security.Cryptography;
 using Microsoft.Extensions.Options;
 
+using Atrium.Conventions;
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Atrium.Identity;
 
 /// <inheritdoc />
+[AtriumRegisterServices(ServiceLifetime.Singleton)]
 public sealed class AtriumPasswordHasher(IOptions<AtriumIdentityOptions> options) : IAtriumPasswordHasher
 {
     const string Scheme = "pbkdf2-sha256";

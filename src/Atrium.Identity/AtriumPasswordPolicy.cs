@@ -1,8 +1,12 @@
 using Microsoft.Extensions.Options;
 
+using Atrium.Conventions;
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Atrium.Identity;
 
 /// <inheritdoc />
+[AtriumRegisterServices(ServiceLifetime.Singleton)]
 public sealed class AtriumPasswordPolicy(IOptions<AtriumIdentityOptions> options) : IAtriumPasswordPolicy
 {
     /// <inheritdoc />

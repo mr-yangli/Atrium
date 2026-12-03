@@ -41,17 +41,9 @@ public sealed class AtriumIdentityModule : AtriumModule
                 "AtriumIdentityOptions has an out-of-range password, lockout, worker, or refresh token setting.")
             .ValidateOnStart();
 
-        services.TryAddSingleton<IAtriumPasswordHasher, AtriumPasswordHasher>();
-        services.TryAddSingleton<IAtriumPasswordPolicy, AtriumPasswordPolicy>();
-        services.TryAddScoped<AtriumIdentityDbContext>();
-        services.TryAddScoped<IAtriumUserManager, AtriumUserManager>();
-        services.TryAddScoped<IAtriumRoleManager, AtriumRoleManager>();
-        services.TryAddScoped<IAtriumPermissionGrantManager, AtriumPermissionGrantManager>();
-        services.TryAddScoped<IAtriumRefreshTokenService, AtriumRefreshTokenService>();
         // Module order decides who registers first, and the tenancy module's fail-closed default would
         // otherwise keep winning: replace so account data is what membership checks read.
         services.Replace(ServiceDescriptor.Scoped<ITenantMemberValidator, AtriumTenantMemberValidator>());
-        services.AddSingleton<IQuickSqlSchemaContributor, AtriumIdentitySchemaContributor>();
 
         // Identity supplies the grant rows that the authorization providers read; the framework default
         // grants nothing, so replacing it is the point of registering this module.

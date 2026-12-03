@@ -1,11 +1,23 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Atrium.Conventions;
 
 namespace Atrium.Modularity;
 
+/// <summary>Composition entry point for an Atrium application.</summary>
 public static class AtriumApplicationServiceCollectionExtensions
 {
-    public static IServiceCollection AddAtriumApplication<TStartupModule>(this IServiceCollection services)
+    /// <summary>
+    /// Builds the module graph, runs every configuration phase, and then applies the convention scan.
+    /// </summary>
+    /// <param name="services">The host's service collection.</param>
+    /// <param name="configureDiscovery">
+    /// Optional control over the scanned assemblies. A plugin host adds its plugin assemblies or replaces the
+    /// set entirely; nothing in the framework needs that for the normal single-deployment case.
+    /// </param>
+    public static IServiceCollection AddAtriumApplication<TStartupModule>(
+        this IServiceCollection services,
+        Action<AtriumConventionDiscovery>? configureDiscovery = null)
         where TStartupModule : AtriumModule
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -26,6 +38,11 @@ public static class AtriumApplicationServiceCollectionExtensions
         InvokeConfiguration(modules, module => module.PreConfigureServices(moduleContext), "pre-configuration");
         InvokeConfiguration(modules, module => module.ConfigureServices(moduleContext), "configuration");
         InvokeConfiguration(modules, module => module.PostConfigureServices(moduleContext), "post-configuration");
+
+        // Scanning last means an explicit line from a module or the host is already present and wins.
+        var discovery = new AtriumConventionDiscovery();
+        configureDiscovery?.Invoke(discovery);
+        services.AddSingleton(AtriumConventionScanner.Register(services, typeof(TStartupModule).Assembly, discovery));
 
         services.AddSingleton(serviceProvider =>
             new AtriumApplication(modules, serviceProvider, graph.StartupModuleType));

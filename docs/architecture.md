@@ -144,6 +144,18 @@ RabbitMQ、身份模块、对象存储 provider、框架本身都应作为**新�
 6. **AOT/裁剪 profile 不用反射扫描**：由 `Atrium.Generators` 在编译期产出等价的显式服务描述符，两条路径必须给出同一份注册结果，
    否则 AOT 冒烟测试直接红（见 §12.2）。
 
+落地形状（2026-12-04）：`Atrium.Conventions.AtriumConventionScanner.Register(services, rootAssembly, discovery)`
+由 `AddAtriumApplication<TModule>(configureDiscovery)` 在三个阶段配置**之后**调用，因此模块与宿主的手写注册天然优先。
+只有三条规则，结果可解释：契约上的 `[AtriumCollectionContract(lifetime)]` 收集实现为集合服务；`I`+实现名精确匹配的
+接口注册为单服务（默认 Scoped）；派生自 `AtriumDbContext` 的类型注册自己（上下文按具体类型解析）。例外写在类上：
+`[AtriumRegisterServices(lifetime, Services = ..., Order = n, Ignore = true)]`——生命周期与顺序就近声明，不再退回一串手写行。
+扫描集 = 根模块程序集的引用闭包，跳过 `System*`/`Microsoft*`/`Quick*` 等程序集，并要求候选程序集直接引用某个
+`Atrium.*`（不引用就不可能实现我们的契约，省掉整轮元数据读取）；宿主可追加或整体替换扫描集。歧义（同一单服务契约两个候选）
+在组合期抛 `AtriumModuleException`；登记结果存成 `AtriumConventionReport` 单例供启动诊断，重复扫描不叠加。
+**有意保留手写**的两类：需要"同一实例服务多个契约"的门面（如 `AtriumAuditLogWriter` 同时充当
+`IAtriumAuditLogWriter`/`IAtriumEntityChangeSink`，约定会给每个描述符各建一个实例），以及名字不匹配的默认实现
+（`EmptyPermissionGrantStore` → `IPermissionGrantStore`）。泛型默认仓储在框架出现 `IRepository<T>` 时再接入。
+
 ## 4. 建议的解决方案与模块边界
 
 只把有独立职责、依赖边界或可替换 provider 的能力拆成模块；不要为了对齐 ABP 的包数量而拆包。基础模块由 Host 组合，provider 和按需 HTTP 能力仅在应用启用时引用。可以提供一个默认组合包简化“拿来就用”，但不把所有第三方 SDK 强行传递给应用。
@@ -964,7 +976,7 @@ public interface IBlobAppService : IApplicationService
 
 ## 14. 分阶段实现与验证建议
 
-除 Phase 1、HTTP 基础行为、首版动态 API endpoint 生成与请求验证、递归 DataAnnotations 验证和 Mapperly 映射生成集成已落地部分外，以下列出后续实现顺序。`Atrium.Core` 提供 `[DependsOn]`、模块依赖图校验、按依赖顺序执行服务配置阶段、`AddAtriumApplication<T>()` 注册入口、Host 托管的异步初始化/逆序关闭、`AddAtriumOptions<TOptions>()` 启动校验，以及 `AtriumError` / `AtriumResult<T>`。`Atrium.Validation` 提供 DataAnnotations 和自定义验证器执行服务。`Atrium.ObjectMapping` 提供显式强类型映射契约和 DI 注册，`Atrium.ObjectMapping.Mapperly` 提供 Mapperly 源生成器集成。`Atrium.AspNetCore` 提供统一 envelope、应用结果映射、全局异常处理和首版动态 API 源生成。实现与测试位于 `src/` 和 `tests/Atrium.Core.Tests`。模块扫描目前使用显式依赖属性，不做全程序集扫描；源生成模块清单仍待实现。
+除 Phase 1、HTTP 基础行为、首版动态 API endpoint 生成与请求验证、递归 DataAnnotations 验证和 Mapperly 映射生成集成已落地部分外，以下列出后续实现顺序。`Atrium.Core` 提供 `[DependsOn]`、模块依赖图校验、按依赖顺序执行服务配置阶段、`AddAtriumApplication<T>()` 注册入口、Host 托管的异步初始化/逆序关闭、`AddAtriumOptions<TOptions>()` 启动校验，以及 `AtriumError` / `AtriumResult<T>`。`Atrium.Validation` 提供 DataAnnotations 和自定义验证器执行服务。`Atrium.ObjectMapping` 提供显式强类型映射契约和 DI 注册，`Atrium.ObjectMapping.Mapperly` 提供 Mapperly 源生成器集成。`Atrium.AspNetCore` 提供统一 envelope、应用结果映射、全局异常处理和首版动态 API 源生成。实现与测试位于 `src/` 和 `tests/Atrium.Core.Tests`。模块依赖图用显式 `[DependsOn]` 声明（不靠扫描猜模块）；模块之外的服务注册由 `AtriumConventionScanner` 在组合期扫描引用闭包完成（规则见 §3.4），JIT 路径已实现，AOT 的等价源生成清单仍待实现。
 
 按功能跟踪的可勾选实现进度见 [todo.md](./todo.md)；本节保留目标阶段和架构验证建议。
 

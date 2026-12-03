@@ -3,6 +3,9 @@ using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Atrium.MultiTenancy;
 
+using Atrium.Conventions;
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Atrium.AspNetCore.MultiTenancy;
 
 /// <summary>
@@ -13,6 +16,7 @@ namespace Atrium.AspNetCore.MultiTenancy;
 /// subject is a verified member, and the contributor stays inactive while
 /// <see cref="AtriumMultiTenancyOptions.AllowClientTenantSelection"/> is <see langword="false"/>.
 /// </remarks>
+[AtriumRegisterServices(Order = 10)]
 public sealed class TenantRequestValueResolveContributor(
     IHttpContextAccessor httpContextAccessor,
     IOptions<AtriumMultiTenancyOptions> options,

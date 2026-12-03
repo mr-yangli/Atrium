@@ -1,3 +1,6 @@
+using Atrium.Conventions;
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Atrium.MultiTenancy;
 
 /// <summary>Contributes a tenant candidate during resolution.</summary>
@@ -6,6 +9,7 @@ namespace Atrium.MultiTenancy;
 /// <see cref="TenantResolveOutcomeKind.NotHandled"/> wins. A contributor must not promote untrusted
 /// client input into a tenant; the pipeline validates those sources afterwards.
 /// </remarks>
+[AtriumCollectionContract(ServiceLifetime.Scoped)]
 public interface ITenantResolveContributor
 {
     /// <summary>Attempts to resolve a tenant for the current context.</summary>

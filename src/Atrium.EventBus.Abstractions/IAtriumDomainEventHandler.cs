@@ -1,3 +1,6 @@
+using Atrium.Conventions;
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Atrium.EventBus;
 
 /// <summary>Non-generic view of a domain event handler, used by a dispatcher that only knows the runtime type.</summary>
@@ -17,6 +20,7 @@ public interface IAtriumDomainEventHandler
 /// originating change. It must not perform irreversible external work: a later rollback would leave that
 /// effect behind.
 /// </remarks>
+[AtriumCollectionContract(ServiceLifetime.Scoped)]
 public interface IAtriumDomainEventHandler<in TEvent> : IAtriumDomainEventHandler
     where TEvent : IAtriumDomainEvent
 {

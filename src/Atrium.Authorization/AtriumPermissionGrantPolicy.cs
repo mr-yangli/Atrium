@@ -1,10 +1,14 @@
 using Microsoft.AspNetCore.Authorization;
 
+using Atrium.Conventions;
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Atrium.Authorization;
 
 /// <summary>
 /// Default grant policy: a defined permission becomes a requirement, and an undefined name denies.
 /// </summary>
+[AtriumRegisterServices(ServiceLifetime.Singleton)]
 public sealed class AtriumPermissionGrantPolicy(IPermissionDefinitionManager definitions) : IAtriumPermissionGrantPolicy
 {
     /// <inheritdoc />

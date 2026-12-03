@@ -40,7 +40,6 @@ public sealed class AtriumAuditLoggingModule : AtriumModule
             .ValidateOnStart();
 
         services.TryAddSingleton<IAtriumAuditValueRedactor, AtriumAuditValueRedactor>();
-        services.AddSingleton<IQuickSqlSchemaContributor, AtriumAuditLoggingSchemaContributor>();
 
         // One scoped instance serves as the change sink, the writer, and the unit of work participant.
         services.TryAddScoped<AtriumAuditLogWriter>();

@@ -40,7 +40,6 @@ public sealed class AtriumAuthenticationJwtModule : AtriumModule
                 "AtriumJwtOptions needs an issuer, an audience, one active signing key of at least 32 bytes, and a short access token lifetime.")
             .ValidateOnStart();
 
-        services.TryAddSingleton<IAtriumAccessTokenIssuer, AtriumAccessTokenIssuer>();
         services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
             .Configure<IAtriumAccessTokenIssuer>(static (target, issuer) =>
             {
@@ -51,7 +50,6 @@ public sealed class AtriumAuthenticationJwtModule : AtriumModule
                 target.IncludeErrorDetails = false;
                 target.SaveToken = true;
             });
-        services.TryAddScoped<IAtriumAuthApplicationService, AtriumAuthApplicationService>();
 
         // The documented security scheme must match what this module actually validates.
         services.AddAtriumOpenApiDocumentTransformer<AtriumJwtOpenApiSecurityScheme>();

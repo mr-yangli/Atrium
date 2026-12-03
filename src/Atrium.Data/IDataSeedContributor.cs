@@ -1,3 +1,6 @@
+using Atrium.Conventions;
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Atrium.Data;
 
 /// <summary>Contributes initial data needed by a module.</summary>
@@ -7,6 +10,7 @@ namespace Atrium.Data;
 /// migrator records their name/version before the next run. Contributors must not overwrite values an
 /// administrator has changed, and must not embed secrets; environment credentials come from deployment.
 /// </remarks>
+[AtriumCollectionContract(ServiceLifetime.Scoped)]
 public interface IDataSeedContributor
 {
     /// <summary>Stable identifier used in logs and version records.</summary>

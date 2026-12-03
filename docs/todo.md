@@ -39,7 +39,7 @@
 ## Phase 4 — QuickSql、UoW、事件、审计与设置
 
 - [x] 实现 QuickSql ORM / 模块数据库上下文（`AtriumDbContext`）注册。
-- [ ] 仓储与各类扩展点改为约定扫描自动注册（见 §3.4），替换现有手写 `TryAddEnumerable`/`AddScoped`；启动期查重、输出登记清单，AOT profile 走源生成清单。
+- [x] 仓储与各类扩展点改为约定扫描自动注册（见 §3.4）：`AddAtriumApplication` 在模块配置阶段之后扫描根模块程序集的引用闭包，按三条规则登记（集合契约 `[AtriumCollectionContract]`、`I`+实现名的单服务匹配、`AtriumDbContext` 派生自注册），先启动的显式注册优先、歧义在组合期抛、结果作为 `AtriumConventionReport` 供启动诊断。已摘掉 Identity/Authorization/Jwt/AuditLogging/Idempotency.QuickSql/AspNetCore 的 20 条手写注册；顺序敏感的贡献者用 `[AtriumRegisterServices(Order = n)]` 表达。AOT profile 的等价源生成清单仍待实现（见 §12.2）。
 - [x] 实现模块迁移贡献（schema contributor）与种子数据初始化（baseline / versioned）。
 - [ ] 提供可重跑的 DbMigrator 入口与迁移记录恢复策略。
 - [x] 实现 UoW 的事务、提交、回滚及多上下文边界。

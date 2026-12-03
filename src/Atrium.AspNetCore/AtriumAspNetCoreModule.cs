@@ -20,10 +20,7 @@ public sealed class AtriumAspNetCoreModule : AtriumModule
         context.Services.Replace(
             ServiceDescriptor.Scoped<ICurrentUser, HttpContextCurrentUser>());
 
-        // Registration order is resolution priority: a trusted host mapping outranks client input.
-        context.Services.TryAddEnumerable(
-            ServiceDescriptor.Scoped<ITenantResolveContributor, TenantDomainResolveContributor>());
-        context.Services.TryAddEnumerable(
-            ServiceDescriptor.Scoped<ITenantResolveContributor, TenantRequestValueResolveContributor>());
+        // Tenant resolve contributors are discovered by the convention scan; their precedence is declared on
+        // the classes themselves, because registration order is resolution priority there.
     }
 }

@@ -19,7 +19,5 @@ public sealed class AtriumIdempotencyQuickSqlModule : AtriumModule
     {
         context.Services.TryAddSingleton(TimeProvider.System);
         context.Services.TryAddScoped<IAtriumIdempotencyStore, AtriumQuickSqlIdempotencyStore>();
-        context.Services.TryAddEnumerable(
-            ServiceDescriptor.Singleton<IQuickSqlSchemaContributor, IdempotencySchemaContributor>());
     }
 }
