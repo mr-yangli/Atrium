@@ -29,9 +29,8 @@ internal sealed class AtriumQuickSqlUnitOfWorkManager(
     /// <inheritdoc />
     public IAtriumUnitOfWork Begin(AtriumUnitOfWorkOptions? options = null)
     {
-        // One unit of work per scope, for the scope's whole lifetime. Reusing a scope would leave a
-        // completed QuickSql transaction in the caller's ambient AsyncLocal frame, which SaveChanges
-        // could join by mistake. A second transaction needs a fresh scope and flow.
+        // One unit of work per scope, for the scope's whole lifetime: a second one would need the first
+        // transaction's connection, and QuickSql pins a connection to a unit of work until it ends.
         if (_begun)
         {
             throw new InvalidOperationException(
@@ -41,23 +40,31 @@ internal sealed class AtriumQuickSqlUnitOfWorkManager(
         options ??= new AtriumUnitOfWorkOptions();
         _begun = true;
 
-        // QuickSql installs an ambient AsyncLocal slot when it begins a transaction. That slot cannot be
-        // cleared from a later async frame (Commit/Rollback), so it would outlive a completed unit of work
-        // in the caller's flow and make later ORM calls join a finished transaction. Suppress flow here:
-        // the session pin on the ORM is what SaveChanges actually resolves, and it is unbound on finish.
         var transaction = options.IsTransactional
-            ? BeginWithoutAmbientFlow(options.IsolationLevel)
+            ? BeginInCleanFlow(options.IsolationLevel)
             : null;
 
         _current = new AtriumQuickSqlUnitOfWork(options, transaction, OnCompleted, LogPostCommitFailure);
         return _current;
     }
 
-    IQuickSqlTransaction BeginWithoutAmbientFlow(IsolationLevel isolationLevel)
+    IQuickSqlTransaction BeginInCleanFlow(IsolationLevel isolationLevel)
     {
-        using (ExecutionContext.SuppressFlow())
+        // QuickSql's ambient transaction slot is an AsyncLocal, and an AsyncLocal written by a synchronous
+        // callee stays in the caller's frame — ExecutionContext.SuppressFlow does not stop that, it only
+        // stops contexts from being carried into new tasks. So beginning here, in this frame, would leave
+        // the finished transaction visible to the next scope's ORM and QuickSql would refuse it as
+        // "belongs to another orm instance". One work item away, the write cannot come back.
+        // Statements still join the transaction through the session pin on this scoped ORM instance.
+        try
         {
-            return orm.BeginSessionTransaction(isolationLevel);
+            return Task.Run(() => orm.BeginSessionTransaction(isolationLevel)).GetAwaiter().GetResult();
+        }
+        catch (Exception exception)
+        {
+            // Keep the original failure type; a migration or request must see QuickSql's own message.
+            ExceptionDispatchInfo.Capture(exception).Throw();
+            throw;
         }
     }
 
