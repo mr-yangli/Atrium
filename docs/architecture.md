@@ -1,6 +1,6 @@
 | `AlwaysRecordOnFailure` = `true` | 异常或被拒时仍记录，即绕过"安全方法不记"这条过滤；`IgnoredUrlPrefixes` 与端点上的 `[DisableAtriumAuditing]` 仍然优先（它们表达"这个端点不许记"） |# Atrium 模块化单体框架架构设计
 
-> 状态：架构持续演进；当前已实现 `Atrium.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Atrium.AspNetCore` 统一 HTTP envelope/全局异常处理、编译期动态 API endpoint 生成及其验证管线、可选 endpoint JSON 载荷加解密、模块化 OpenAPI/Scalar 集成、当前用户抽象、多租户解析与隔离、缓存抽象、权限策略/资源授权与显式执行主体、`Atrium.Identity` 的用户/角色/权限授予/refresh token 数据与服务（PBKDF2-SHA256 可升级散列、锁定与禁用、单次轮换与重放撤销）、`Atrium.Authentication.Jwt` 的签发/Bearer 校验/登录刷新登出端点、QuickSql 上的显式工作单元/事务边界、与 UoW 同事务提交的 QuickSql 幂等存储、受控跨租户数据 scope，以及 QuickRedis 共享缓存 provider（跨实例权限失效）。其余能力仍待实现。
+> 状态：架构持续演进；当前已实现 `Atrium.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Atrium.AspNetCore` 统一 HTTP envelope/全局异常处理、编译期动态 API endpoint 生成及其验证管线、可选 endpoint JSON 载荷加解密、模块化 OpenAPI/Scalar 集成、当前用户抽象与 correlation id、多租户解析与隔离、缓存抽象（provider 由宿主接入，框架不内置实现）、权限策略/资源授权与显式执行主体、`Atrium.Identity` 的用户/角色/权限授予/refresh token 数据与服务（PBKDF2-SHA256 可升级散列、锁定与禁用、单次轮换与重放撤销）、`Atrium.Authentication.Jwt` 的签发/Bearer 校验/登录刷新登出端点、QuickSql 上的显式工作单元/事务边界、与 UoW 同事务提交的 QuickSql 幂等存储、受控跨租户数据 scope、QuickRedis 共享缓存 provider（跨实例权限失效）、四类记录的审计系统与 `UseAtriumAuditLogging()` 中间件、§3.4 的约定注册扫描、以及带覆盖链与敏感掩码的 `Atrium.Settings`。其余能力仍待实现。
 > 项目名称：Atrium；框架模块、程序集和 NuGet 包统一使用 `Atrium.*` 前缀。
 > 目标运行时：.NET 11，框架运行时项目以 `net11.0` 为基线。
 
@@ -843,6 +843,16 @@ correlation id 由 `Atrium.Security` 的 `IAtriumCorrelationIdProvider` 统一�
 用户级覆盖只能覆盖允许用户自定义的 key；敏感设置不通过普通设置 API 回显。缓存（可选 QuickRedis）需有一致的失效键和版本策略；数据库仍是持久化来源。
 
 `Atrium.Settings` 表示运行期可变的业务设置，不替代 Host 部署配置或 secret management。启动期选项通过 .NET configuration/options 绑定并校验；密码、签名密钥、连接串和 provider 凭证只从受保护的环境/密钥系统读取，不写入普通租户/用户设置，也不通过管理 API 回显。
+
+已实现形状（2026-12-04）：
+
+- `AtriumSettingDefinition` 声明 `Name` / `Group` / `ValueType` / `DefaultValue` / `Scope` / `IsSensitive` / `IsVisibleToClients` / `AllowedValues` / `MaxLength`；**未声明的名字是错误**（`AtriumSettingNotFoundException`），不给自由键写入口，拼错在调用点就炸。
+- `IAtriumSettingDefinitionProvider` 标了 `[AtriumCollectionContract(Singleton)]`，由 §3.4 的约定扫描收集，宿主不手写；`AtriumSettingDefinitionManager` 在构造期跑完所有 provider，**重名直接抛**，`AtriumSettingsModule.OnApplicationInitializationAsync` 主动解析它，把声明冲突放到启动而不是第一次读。
+- `AtriumSettingScope { Host, Tenant, User }` 是**能改到多深**的上限，不是写入目标：行落在调用方当前所处的层级，比上限深的一律 `AtriumSettingScopeException`（租户改 Host-only 设置被拒），而宿主仍能给 User 级设置写全局默认值——否则新装环境没有起始值。
+- 解析链 `用户行 → 租户行 → 主机行 → 部署配置（`Atrium:Settings:<name>`）→ 声明默认值`；只存覆盖，删行就回到上一层，不存"默认的副本"。
+- 存储用单列非空 `OwnerKey`（`host` / `t:{tenantId}` / `t:{tenantId}:u:{userId}`）+ `(OwnerKey, Name)` 唯一索引：可空两列的唯一索引允许两条主机行（NULL 与 NULL 不相等），正是要避免的"两台节点不一致"。
+- `IAtriumCache` 在设置里是**可选**注入（与权限缓存不同）：没有 provider 时每次读走库，代价是一次查询而不是正确性；写入按 `setting:t{tenant}:u{user}:` 前缀失效。`AtriumSettingsOptions.CacheDuration` 默认 30 秒，设 0 关闭——设置通常是为了"现在就生效"而改的。
+- 安全边界：`GetAllAsync()` 默认剔除 `IsSensitive` 项，要拿敏感值必须显式 `includeSensitive: true`，管理 API 不得把这个参数透传给客户端；`IsVisibleToClients=false` 供 HTTP 层再筛一层。**注意**：写敏感设置的端点必须标 `[DisableAtriumAuditing]`，否则审计的请求体/响应里会带着原文（脱敏器按属性名判断，`{"name":"Mail.Password","value":"..."}` 里的键是 `value`，认不出来）。
 
 ### 11.3 对象存储
 

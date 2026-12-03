@@ -16,6 +16,8 @@
   <Project Path="src/Atrium.Data/Atrium.Data.csproj" />
   <Project Path="src/Atrium.Uow/Atrium.Uow.csproj" />
   <Project Path="src/Atrium.Idempotency/Atrium.Idempotency.csproj" />
+  <Project Path="src/Atrium.Settings/Atrium.Settings.csproj" />
+  <Project Path="src/Atrium.Settings.QuickSql/Atrium.Settings.QuickSql.csproj" />
   <Project Path="src/Atrium.Idempotency.QuickSql/Atrium.Idempotency.QuickSql.csproj" />
   <Project Path="src/Atrium.QuickSql/Atrium.QuickSql.csproj" />
   <Project Path="src/Atrium.Authorization.Abstractions/Atrium.Authorization.Abstractions.csproj" />
