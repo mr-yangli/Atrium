@@ -29,6 +29,7 @@
     <ProjectReference Include="..\..\src\Spark.MultiTenancy.Abstractions\Spark.MultiTenancy.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Spark.MultiTenancy\Spark.MultiTenancy.csproj" />
     <ProjectReference Include="..\..\src\Spark.Caching\Spark.Caching.csproj" />
+    <ProjectReference Include="..\..\src\Spark.Caching.QuickRedis\Spark.Caching.QuickRedis.csproj" />
     <ProjectReference Include="..\..\src\Spark.Data\Spark.Data.csproj" />
     <ProjectReference Include="..\..\src\Spark.Uow\Spark.Uow.csproj" />
     <ProjectReference Include="..\..\src\Spark.Idempotency\Spark.Idempotency.csproj" />

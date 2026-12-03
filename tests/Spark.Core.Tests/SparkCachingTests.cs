@@ -136,6 +136,44 @@ public sealed class SparkCachingTests
     }
 
     [Fact]
+    public async Task RemoveByPatternAsync_MatchesSegmentsAndIgnoresUnrelatedKeys()
+    {
+        var cache = CreateCache();
+        await cache.SetAsync("authz:grants:t1:u7", "a", TimeSpan.FromMinutes(5));
+        await cache.SetAsync("authz:grants:t2:u7", "b", TimeSpan.FromMinutes(5));
+        await cache.SetAsync("authz:grants:t1:u8", "c", TimeSpan.FromMinutes(5));
+        await cache.SetAsync("authz:other:t1:u7", "d", TimeSpan.FromMinutes(5));
+
+        await cache.RemoveByPatternAsync("authz:grants:*:u7");
+
+        Assert.Null(await cache.GetAsync<string>("authz:grants:t1:u7"));
+        Assert.Null(await cache.GetAsync<string>("authz:grants:t2:u7"));
+        Assert.NotNull(await cache.GetAsync<string>("authz:grants:t1:u8"));
+        Assert.NotNull(await cache.GetAsync<string>("authz:other:t1:u7"));
+    }
+
+    [Fact]
+    public async Task RemoveByPatternAsync_SupportsPrefixSuffixExactAndNoMatch()
+    {
+        var cache = CreateCache();
+        await cache.SetAsync("perm:tenant:1", "a", TimeSpan.FromMinutes(5));
+        await cache.SetAsync("perm:tenant:2", "b", TimeSpan.FromMinutes(5));
+        await cache.SetAsync("report:cache", "c", TimeSpan.FromMinutes(5));
+
+        await cache.RemoveByPatternAsync("perm:*");
+        Assert.Null(await cache.GetAsync<string>("perm:tenant:1"));
+        Assert.Null(await cache.GetAsync<string>("perm:tenant:2"));
+        Assert.NotNull(await cache.GetAsync<string>("report:cache"));
+
+        // A pattern without a wildcard behaves as an exact removal.
+        await cache.RemoveByPatternAsync("report:cache");
+        Assert.Null(await cache.GetAsync<string>("report:cache"));
+
+        await cache.RemoveByPatternAsync("nothing:*:here");
+        await Assert.ThrowsAsync<ArgumentException>(() => cache.RemoveByPatternAsync(" ").AsTask());
+    }
+
+    [Fact]
     public async Task ClearAsync_DropsEverythingAndSetValidatesLifetime()
     {
         var cache = CreateCache();

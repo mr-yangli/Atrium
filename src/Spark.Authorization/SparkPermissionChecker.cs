@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using System.Globalization;
 using Microsoft.Extensions.Options;
 using Spark.Caching;
 using Spark.MultiTenancy;
@@ -25,16 +25,15 @@ public sealed class SparkAuthorizationOptions
 }
 
 /// <summary>
-/// Cache of effective permission sets, with explicit invalidation.
+/// Cache of effective permission sets, with pattern-based invalidation.
 /// </summary>
 /// <remarks>
 /// Values are stored by reference; callers must treat a set returned by <see cref="GetAsync"/> as
-/// read-only. Cache keys carry the tenant identifier as well as its generation, so a decision computed
-/// in the host scope can never be reused inside a tenant.
-/// Invalidation works through generations, so a change does not require enumerating every subject: keys
-/// carry the generation they were computed under, and bumping a generation makes those entries unreachable
-/// while their lifetime reclaims the memory. Generations are process local; a multi-node deployment needs a
-/// shared invalidation signal, which is why the duration stays short.
+/// read-only. Keys carry the tenant and the subject, so a decision computed in the host scope can never be
+/// reused inside a tenant, and either dimension can be dropped alone by pattern. Because invalidation is a
+/// removal rather than a process-local counter, a shared cache provider propagates it to every instance;
+/// with the in-process provider it stays local, which is why the configured lifetime also stays short.
+/// Tenant segment <c>t0</c> stands for the host scope, and QuickId never issues identifier 0.
 /// </remarks>
 public interface ISparkPermissionCache
 {
@@ -66,12 +65,6 @@ public sealed class SparkPermissionCache(
     const string Area = "authz";
     const string Name = "grants";
 
-    long _globalGeneration;
-
-    // null (host scope) is represented by a sentinel: ConcurrentDictionary rejects nullable keys.
-    readonly ConcurrentDictionary<long, long> _tenantGenerations = new();
-    const long HostGenerationKey = long.MinValue;
-
     public async ValueTask<HashSet<string>?> GetAsync(
         long? tenantId,
         string? userId,
@@ -100,39 +93,32 @@ public sealed class SparkPermissionCache(
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(userId);
 
-        // The subject is the leading segment, so one removal covers every tenant that user appears in.
-        var prefix = SparkCacheKey.Build(Area, Name, $"u:{userId}");
-        return cache.RemoveByPrefixAsync(prefix, cancellationToken);
+        // One pattern drops the subject across every tenant, and a shared provider propagates the drop
+        // to the other instances instead of waiting out the cache lifetime.
+        return cache.RemoveByPatternAsync(
+            SparkCacheKey.Build(Area, Name, "*", UserSegment(userId)),
+            cancellationToken);
     }
 
     public ValueTask InvalidateTenantAsync(long? tenantId, CancellationToken cancellationToken)
-    {
-        _tenantGenerations.AddOrUpdate(TenantKey(tenantId), static _ => 1, static (_, current) => current + 1);
-        return ValueTask.CompletedTask;
-    }
+        => cache.RemoveByPatternAsync(
+            SparkCacheKey.Build(Area, Name, TenantSegment(tenantId), "*"),
+            cancellationToken);
 
-    public ValueTask InvalidateAllAsync(CancellationToken cancellationToken)
-    {
-        Interlocked.Increment(ref _globalGeneration);
-        _tenantGenerations.Clear();
-        return ValueTask.CompletedTask;
-    }
+    public ValueTask InvalidateAllAsync(CancellationToken cancellationToken) => cache.ClearAsync(cancellationToken);
 
-    static long TenantKey(long? tenantId) => tenantId ?? HostGenerationKey;
+    static string TenantSegment(long? tenantId)
+        => "t" + (tenantId ?? 0).ToString(CultureInfo.InvariantCulture);
+
+    static string UserSegment(string userId) => "u" + userId;
 
     string BuildKey(long? tenantId, string? userId)
-    {
-        var key = TenantKey(tenantId);
-        return SparkCacheKey.Build(
+        => SparkCacheKey.Build(
             Area,
             Name,
-            $"u:{userId ?? "-"}",
-            // The identifier must be part of the key: a generation alone is shared by every tenant
-            // until invalidation, which would reuse a host decision inside that tenant.
-            key,
-            $"tg:{_tenantGenerations.GetOrAdd(key, static _ => 0L)}",
-            $"g:{Volatile.Read(ref _globalGeneration)}");
-    }
+            // Both dimensions are in the key so either one can be invalidated by pattern alone.
+            TenantSegment(tenantId),
+            UserSegment(userId ?? "anonymous"));
 }
 
 /// <summary>

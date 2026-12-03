@@ -46,6 +46,17 @@ public interface ISparkCache
     /// </remarks>
     ValueTask RemoveByPrefixAsync(string prefix, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Removes keys matching a glob pattern, where <c>*</c> matches any run of characters.
+    /// </summary>
+    /// <remarks>
+    /// This is what makes invalidation correct when the cache is shared: an entry scoped by two segments
+    /// (tenant and subject) can be dropped by either dimension without enumerating keys in the caller.
+    /// Providers implement it by server-side pattern matching, so an invalidation is not bounded by what
+    /// one process happens to know.
+    /// </remarks>
+    ValueTask RemoveByPatternAsync(string pattern, CancellationToken cancellationToken = default);
+
     /// <summary>Removes every cached entry.</summary>
     ValueTask ClearAsync(CancellationToken cancellationToken = default);
 }

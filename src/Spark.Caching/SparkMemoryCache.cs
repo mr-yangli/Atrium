@@ -28,8 +28,7 @@ public sealed class SparkMemoryCache : ISparkCache
 
     readonly ConcurrentDictionary<string, CacheEntry> _entries = new(StringComparer.Ordinal);
 
-    /// <summary>In-flight producers, keyed by value type and cache key, so concurrent misses run one factory.</summary>
-    readonly ConcurrentDictionary<string, Task> _producers = new(StringComparer.Ordinal);
+    readonly SparkCacheSingleFlight _singleFlight = new();
 
     readonly TimeProvider _timeProvider;
     readonly int _sizeLimit;
@@ -89,33 +88,18 @@ public sealed class SparkMemoryCache : ISparkCache
             return cached;
         }
 
-        // The type is part of the producer key because one key shape may hold different CLR types.
-        var producerKey = $"{typeof(T).FullName}.{key}";
-        var producer = new TaskCompletionSource<SparkCacheEntry<T>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var current = _producers.GetOrAdd(producerKey, producer.Task);
-        if (!ReferenceEquals(current, producer.Task))
-        {
-            return await ((Task<SparkCacheEntry<T>>)current).WaitAsync(cancellationToken).ConfigureAwait(false);
-        }
+        var entry = await _singleFlight.RunAsync(
+            $"{typeof(T).FullName}.{key}",
+            async token =>
+            {
+                var value = await factory(token).ConfigureAwait(false);
+                var produced = new SparkCacheEntry<T>(value);
+                Store(key, produced, ttl);
+                return produced;
+            },
+            cancellationToken).ConfigureAwait(false);
 
-        try
-        {
-            var value = await factory(cancellationToken).ConfigureAwait(false);
-            var entry = new SparkCacheEntry<T>(value);
-            Store(key, entry, ttl);
-            producer.SetResult(entry);
-            return entry;
-        }
-        catch (Exception exception)
-        {
-            // A failed factory caches nothing, and concurrent waiters observe the same failure.
-            producer.SetException(exception);
-            throw;
-        }
-        finally
-        {
-            _producers.TryRemove(new KeyValuePair<string, Task>(producerKey, producer.Task));
-        }
+        return entry;
     }
 
     public ValueTask RemoveAsync(string key, CancellationToken cancellationToken = default)
@@ -138,6 +122,28 @@ public sealed class SparkMemoryCache : ISparkCache
             {
                 // The value-aware overload avoids dropping an entry another thread just refreshed.
                 _entries.TryRemove(pair);
+            }
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
+    public ValueTask RemoveByPatternAsync(string pattern, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(pattern);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (!pattern.Contains('*'))
+        {
+            _entries.TryRemove(pattern, out _);
+            return ValueTask.CompletedTask;
+        }
+
+        foreach (var key in _entries.Keys.ToArray())
+        {
+            if (Matches(key, pattern))
+            {
+                _entries.TryRemove(key, out _);
             }
         }
 
@@ -229,6 +235,63 @@ public sealed class SparkMemoryCache : ISparkCache
     }
 
     static void ThrowIfInvalidKey(string key) => ArgumentException.ThrowIfNullOrWhiteSpace(key);
+
+    /// <summary>
+    /// Glob match where <c>*</c> stands for any run of characters. Written as a scan rather than a regex
+    /// so an untrusted pattern cannot cost more than its literal length.
+    /// </summary>
+    static bool Matches(string value, string pattern)
+    {
+        var segments = pattern.Split('*');
+        if (segments.Length == 1)
+        {
+            return string.Equals(value, pattern, StringComparison.Ordinal);
+        }
+
+        var literalLength = 0;
+        foreach (var segment in segments)
+        {
+            literalLength += segment.Length;
+        }
+
+        if (literalLength > value.Length)
+        {
+            return false;
+        }
+
+        if (!value.StartsWith(segments[0], StringComparison.Ordinal)
+            || !value.EndsWith(segments[^1], StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var cursor = segments[0].Length;
+        var searchable = value.Length - cursor - segments[^1].Length;
+        if (searchable < 0)
+        {
+            return false;
+        }
+
+        for (var index = 1; index < segments.Length - 1; index++)
+        {
+            if (segments[index].Length == 0)
+            {
+                continue;
+            }
+
+            var found = value.IndexOf(segments[index], cursor, searchable, StringComparison.Ordinal);
+            if (found < 0)
+            {
+                return false;
+            }
+
+            var consumed = found + segments[index].Length - cursor;
+            cursor += consumed;
+            searchable -= consumed;
+        }
+
+        return true;
+    }
 
     static void ValidateTtl(TimeSpan ttl)
     {
