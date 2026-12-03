@@ -1,39 +1,4 @@
-using Spark.MultiTenancy;
-using Spark.Security;
-
 namespace Spark.Authorization;
-
-/// <summary>A stored permission decision for one resource.</summary>
-/// <param name="PermissionName">Permission the record is about.</param>
-/// <param name="IsGranted">
-/// <see langword="true"/> grants the permission, <see langword="false"/> denies it. A denial outranks a
-/// grant from another provider, so a tenant or role restriction does not need every grant edited.
-/// </param>
-public readonly record struct PermissionGrantRecord(string PermissionName, bool IsGranted);
-
-/// <summary>Lookup for stored grants.</summary>
-/// <param name="TenantId">Tenant scope, or <see langword="null"/> for host-wide records.</param>
-/// <param name="ProviderName">Provider being consulted, such as <c>R</c> for roles.</param>
-/// <param name="ResourceIds">Subjects of the grants, such as role names or user identifiers.</param>
-/// <param name="PermissionNames">Permissions the caller needs, so a store can fetch a bounded set.</param>
-public readonly record struct PermissionGrantQuery(
-    long? TenantId,
-    string ProviderName,
-    IReadOnlyCollection<string> ResourceIds,
-    IReadOnlyCollection<string> PermissionNames);
-
-/// <summary>Reads stored permission grants, implemented by the identity persistence layer.</summary>
-/// <remarks>
-/// The query is batched deliberately: a permission check runs on many endpoints, and a store that ignored
-/// <see cref="PermissionGrantQuery.PermissionNames"/> would load every grant row on each request.
-/// </remarks>
-public interface IPermissionGrantStore
-{
-    /// <summary>Finds the grants that apply to the queried resources.</summary>
-    ValueTask<IReadOnlyList<PermissionGrantRecord>> FindAsync(
-        PermissionGrantQuery query,
-        CancellationToken cancellationToken);
-}
 
 /// <summary>Grants permissions that the subject's roles carry.</summary>
 public sealed class RolePermissionValueProvider(IPermissionGrantStore store) : IPermissionValueProvider

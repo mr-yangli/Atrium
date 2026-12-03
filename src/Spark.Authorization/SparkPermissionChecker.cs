@@ -61,7 +61,7 @@ public interface ISparkPermissionCache
 /// <inheritdoc />
 public sealed class SparkPermissionCache(
     ISparkCache cache,
-    IOptions<SparkAuthorizationOptions> options) : ISparkPermissionCache
+    IOptions<SparkAuthorizationOptions> options) : ISparkPermissionCache, ISparkPermissionCacheInvalidator
 {
     const string Area = "authz";
     const string Name = "grants";

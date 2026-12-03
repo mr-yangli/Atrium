@@ -47,7 +47,11 @@ public sealed class SparkAuthorizationModule : SparkModule
             .ValidateOnStart();
 
         services.TryAddSingleton<IPermissionDefinitionManager, PermissionDefinitionManager>();
-        services.TryAddSingleton<ISparkPermissionCache, SparkPermissionCache>();
+        services.TryAddSingleton<SparkPermissionCache>();
+        services.TryAddSingleton<ISparkPermissionCache>(
+            static provider => provider.GetRequiredService<SparkPermissionCache>());
+        services.TryAddSingleton<ISparkPermissionCacheInvalidator>(
+            static provider => provider.GetRequiredService<SparkPermissionCache>());
         services.TryAddSingleton<ISparkPermissionGrantPolicy, SparkPermissionGrantPolicy>();
         services.TryAddScoped<ISparkPermissionChecker, SparkPermissionChecker>();
         services.TryAddScoped<ISparkResourceAuthorizationService, SparkResourceAuthorizationService>();
