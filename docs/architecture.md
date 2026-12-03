@@ -442,6 +442,27 @@ QuickSql 普通 `AddQuickSqlOrm` 使用运行时实体注册表；`AddQuickSqlOr
 - 需要数据变换、删列/改主键或其他破坏性变更时，由所属模块提供有序、版本化的 SQL migration 文件/步骤，在独立 DbMigrator 中按数据库目标执行并记录模块、版本、校验和。不要把此能力伪装成 QuickSql 已有功能；迁移的记录和执行结果要能安全重跑/恢复。
 - 多租户 DatabasePerTenant 模式下，迁移由租户开通/升级任务逐库执行，保存每个租户/数据库的目标版本和失败状态；禁止普通请求连接时隐式建表。迁移跨库逐个执行，部分成功后可续跑，不宣称多库原子事务。
 
+已实现的可重跑入口（2026-12-04）：`Atrium.QuickSql.AtriumDbMigrator.RunAsync(services, options, ct)`，返回 `AtriumMigrationReport { SchemaSynced, Executed, Skipped }`。
+
+```csharp
+// Program.cs：迁移是一次性入口，不挂在 Web Host 启动路径上
+if (args.Contains("migrate"))
+{
+    var report = await AtriumDbMigrator.RunAsync(app.Services, new AtriumMigrationOptions
+    {
+        TenantTargets = [null],           // 默认只种 host；租户目标要显式列出
+    });
+    Console.WriteLine($"seeds={report.Executed.Count} skipped={report.Skipped}");
+    return;
+}
+```
+
+执行形状：`options.SyncSchema` 先跑一次 `AtriumQuickSqlSchema.SyncStructureAsync`（登记全部 contributor 实体再同步），随后按 `TenantTargets` × 贡献者清单逐个执行——**每个贡献者一个 DI scope、一个工作单元**，`DataSeedRunner` 只在版本记录与本次种子数据同事务提交后才算完成。因此进程被中途杀掉只会丢掉正在跑的那一个贡献者：下一次重跑从它继续，已完成的既不重复也不漏（`AtriumDbMigratorTests` 用"第二个贡献者抛异常"钉住这条）。基线贡献者（无 Version）每次都会再跑，按 §11 的规则自己保持幂等。
+
+一个 scope 只允许一个工作单元是刻意的（见 `AtriumQuickSqlUnitOfWorkManager`）：QuickSql 的会话事务在 ORM 实例上钉位，环境槽位是 AsyncLocal，只有把 Begin 放到独立执行流才不会污染调用帧；跨库并行迁移请各库用自己的 scope 与执行流。版本存储 `AtriumQuickSqlDataSeedVersionStore` 由 §3.4 的约定注册（`IDataSeedVersionStore` 名字不匹配，用 `[AtriumRegisterServices(Services = …)]` 声明），模块里不再手写 `AddScoped`。
+
+SQL 文件级的版本化 migration（脚本资源、校验和、按目标库执行）仍未实现：当前只记录"贡献者名 + 版本"，删列/改主键这类破坏性变更还得靠上面那条审查 DDL 的流程，不要误认为已经具备。
+
 #### 模块种子数据初始化
 
 参考 ABP Data Seeding 的模块贡献方式，但只保留项目需要的契约：模块通过 `IDataSeedContributor` 提供初始角色/权限、必要默认设置或业务必需的参考数据；`Atrium.Data` 定义契约，QuickSql 适配器负责在已完成 schema 初始化后调用贡献者。

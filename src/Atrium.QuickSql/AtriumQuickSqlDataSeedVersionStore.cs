@@ -1,11 +1,14 @@
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Extensions.DependencyInjection;
 using QuickSql;
+using Atrium.Conventions;
 using Atrium.Data;
 
 namespace Atrium.QuickSql;
 
 /// <summary>QuickSql implementation of the versioned seed record store.</summary>
+[AtriumRegisterServices(ServiceLifetime.Scoped, Services = [typeof(IDataSeedVersionStore)])]
 public sealed class AtriumQuickSqlDataSeedVersionStore(QuickSqlOrm orm, TimeProvider timeProvider) : IDataSeedVersionStore
 {
     /// <inheritdoc />

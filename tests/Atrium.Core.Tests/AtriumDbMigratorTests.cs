@@ -1,0 +1,192 @@
+using Microsoft.Extensions.DependencyInjection;
+using QuickSql;
+using QuickSql.Schema;
+using Atrium.Data;
+using Atrium.Modularity;
+using Atrium.QuickSql;
+using Atrium.Uow;
+using Xunit;
+
+namespace Atrium.Core.Tests;
+
+/// <summary>
+/// Covers the migration entry point, whose whole purpose is being run twice: once successfully, and once after
+/// an interrupted run left a version row missing.
+/// </summary>
+public sealed class AtriumDbMigratorTests : IDisposable
+{
+    static readonly List<string> Calls = [];
+    readonly string _database = Path.Combine(Path.GetTempPath(), $"atrium-migrate-{Guid.NewGuid():N}.db");
+
+    /// <summary>Contributors record here, so the assertions can see calls made from inside the container.</summary>
+    internal static void Record(string name) => Calls.Add(name);
+
+    /// <summary>Makes the second contributor fail once, to prove an interrupted run resumes rather than repeats.</summary>
+    internal static bool ShouldFailSecond { get; set; }
+
+    public AtriumDbMigratorTests() => Calls.Clear();
+
+    public void Dispose()
+    {
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        if (File.Exists(_database))
+        {
+            File.Delete(_database);
+        }
+    }
+
+    [Fact]
+    public async Task VersionedSeedsRunOnceAndBaselinesRunEveryTime()
+    {
+        using var provider = BuildProvider();
+
+        var first = await AtriumDbMigrator.RunAsync(provider, cancellationToken: TestContext.Current.CancellationToken);
+        var second = await AtriumDbMigrator.RunAsync(provider, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(first.SchemaSynced);
+        Assert.Equal(["baseline:baseline", "migrator-first:1", "migrator-second:1"], first.Executed);
+        Assert.Equal(["baseline:baseline"], second.Executed);
+        Assert.Equal(2, second.Skipped);
+        Assert.Equal(2, Calls.Count(static name => name == "baseline"));
+        Assert.Equal(1, Calls.Count(static name => name == "migrator-first"));
+    }
+
+    [Fact]
+    public async Task InterruptedRunLeavesNoVersionRowAndResumesAtTheSameContributor()
+    {
+        using var provider = BuildProvider();
+        ShouldFailSecond = true;
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            AtriumDbMigrator.RunAsync(provider, cancellationToken: TestContext.Current.CancellationToken).AsTask());
+        Assert.Contains("migrator-second", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("resumes here", exception.Message, StringComparison.Ordinal);
+
+        // The completed contributor kept its record; the failed one left neither its data nor its version row.
+        await using (var check = provider.CreateAsyncScope())
+        {
+            var rows = await check.ServiceProvider.GetRequiredService<QuickSqlOrm>()
+                .Select<AtriumDataSeedVersion>().ToListAsync();
+            Assert.Equal(["migrator-first"], rows.Select(static row => row.Name).ToArray());
+            Assert.Equal(1, Calls.Count(static name => name == "migrator-second"));
+        }
+
+        ShouldFailSecond = false;
+        var resumed = await AtriumDbMigrator.RunAsync(provider, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(["baseline:baseline", "migrator-second:1"], resumed.Executed);
+        Assert.Equal(1, resumed.Skipped);
+        await using var scope = provider.CreateAsyncScope();
+        var records = await scope.ServiceProvider.GetRequiredService<QuickSqlOrm>()
+            .Select<AtriumDataSeedVersion>().ToListAsync();
+        Assert.Equal(2, records.Count);
+    }
+
+    [Fact]
+    public async Task EachTenantTargetIsSeededSeparatelyAndVersionedOnce()
+    {
+        using var provider = BuildProvider();
+        var options = new AtriumMigrationOptions { TenantTargets = [null, 1, 2] };
+
+        var report = await AtriumDbMigrator.RunAsync(provider, options, TestContext.Current.CancellationToken);
+
+        // The version store is host data, so a versioned contributor runs once overall while baselines run per target.
+        Assert.Equal(["baseline:baseline", "migrator-first:1", "migrator-second:1", "baseline:baseline", "baseline:baseline"], report.Executed);
+        Assert.Equal(4, report.Skipped);
+        Assert.Equal(3, Calls.Count(static name => name == "baseline"));
+    }
+
+    [Fact]
+    public async Task SchemaOnlyAndSeedOnlyRunsAreBothSupported()
+    {
+        using var provider = BuildProvider();
+        Calls.Clear();
+
+        var schemaOnly = await AtriumDbMigrator.RunAsync(
+            provider,
+            new AtriumMigrationOptions { SeedData = false },
+            TestContext.Current.CancellationToken);
+        Assert.True(schemaOnly.SchemaSynced);
+        Assert.Empty(schemaOnly.Executed);
+        Assert.Empty(Calls);
+
+        var seedOnly = await AtriumDbMigrator.RunAsync(
+            provider,
+            new AtriumMigrationOptions { SyncSchema = false },
+            TestContext.Current.CancellationToken);
+        Assert.False(seedOnly.SchemaSynced);
+        Assert.Equal(3, seedOnly.Executed.Count);
+    }
+
+
+    ServiceProvider BuildProvider()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(TimeProvider.System);
+        services.AddLogging();
+        // Contributors and the version store arrive through the convention scan, the way a host would get them.
+        services.AddAtriumApplication<MigratorHostModule>();
+        // Registered here rather than discovered: public top-level contributors would join every other
+        // fixture in this assembly, and two contributors named baseline are a real duplicate.
+        services.AddScoped<IDataSeedContributor, BaselineSeedContributor>();
+        services.AddScoped<IDataSeedContributor, FirstVersionedSeedContributor>();
+        services.AddScoped<IDataSeedContributor, SecondVersionedSeedContributor>();
+        services.AddAtriumQuickSqlOrm(DbKind.Sqlite, $"Data Source={_database}", builder =>
+        {
+            builder.SchemaSync = SchemaSyncPolicy.Execute;
+            builder.ForceSchemaSync = true;
+        });
+
+        var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        AtriumQuickSqlSchema.SyncStructureAsync(provider).GetAwaiter().GetResult();
+        return provider;
+    }
+
+    [DependsOn(typeof(AtriumQuickSqlModule), typeof(AtriumDataSeedModule), typeof(AtriumUowModule))]
+    sealed class MigratorHostModule : AtriumModule;
+
+    sealed class BaselineSeedContributor : IDataSeedContributor
+    {
+        public string Name => "baseline";
+
+        public string? Version => null;
+
+        public ValueTask SeedAsync(DataSeedContext context, CancellationToken cancellationToken)
+        {
+            Record("baseline");
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    sealed class FirstVersionedSeedContributor : IDataSeedContributor
+    {
+        public string Name => "migrator-first";
+
+        public string? Version => "1";
+
+        public ValueTask SeedAsync(DataSeedContext context, CancellationToken cancellationToken)
+        {
+            Record("migrator-first");
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    sealed class SecondVersionedSeedContributor : IDataSeedContributor
+    {
+        public string Name => "migrator-second";
+
+        public string? Version => "1";
+
+        public ValueTask SeedAsync(DataSeedContext context, CancellationToken cancellationToken)
+        {
+            Record("migrator-second");
+            if (ShouldFailSecond)
+            {
+                throw new InvalidOperationException("simulated interruption");
+            }
+
+            return ValueTask.CompletedTask;
+        }
+    }
+}
+
