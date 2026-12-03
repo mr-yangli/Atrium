@@ -1,6 +1,3 @@
-using System.Data;
-using Atrium.Modularity;
-
 namespace Atrium.Uow;
 
 /// <summary>An explicit unit of work boundary.</summary>

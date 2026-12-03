@@ -1,6 +1,3 @@
-using Atrium.MultiTenancy;
-using Atrium.Security;
-
 namespace Atrium.Authorization;
 
 /// <summary>Invalidates cached permission decisions after grant or role data changes.</summary>

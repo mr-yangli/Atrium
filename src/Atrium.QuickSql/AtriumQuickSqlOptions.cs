@@ -1,6 +1,3 @@
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Options;
-
 namespace Atrium.QuickSql;
 
 /// <summary>How Atrium configures a QuickSql assembly root.</summary>

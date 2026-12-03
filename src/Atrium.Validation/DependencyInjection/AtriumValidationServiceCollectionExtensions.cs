@@ -1,6 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Atrium.Validation;
 
 namespace Atrium.Validation.DependencyInjection;
 

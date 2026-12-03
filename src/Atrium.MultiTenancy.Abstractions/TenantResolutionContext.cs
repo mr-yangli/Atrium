@@ -1,7 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Atrium.Modularity;
-
 namespace Atrium.MultiTenancy;
 
 /// <summary>Records the tenant resolution facts for the current dependency injection scope.</summary>

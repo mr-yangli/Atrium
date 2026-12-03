@@ -1,6 +1,4 @@
-using Microsoft.Extensions.DependencyInjection;
 using QuickSql;
-using QuickSql.Core.Schema;
 
 namespace Atrium.QuickSql;
 

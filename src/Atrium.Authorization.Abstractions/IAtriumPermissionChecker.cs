@@ -1,6 +1,3 @@
-using Atrium.MultiTenancy;
-using Atrium.Security;
-
 namespace Atrium.Authorization;
 
 /// <summary>Answers permission questions for the ambient subject and tenant.</summary>

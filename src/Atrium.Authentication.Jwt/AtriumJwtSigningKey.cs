@@ -1,6 +1,3 @@
-using Microsoft.Extensions.Options;
-using Atrium.Identity;
-
 namespace Atrium.Authentication.Jwt;
 
 /// <summary>One HMAC signing key and the period it may be used.</summary>

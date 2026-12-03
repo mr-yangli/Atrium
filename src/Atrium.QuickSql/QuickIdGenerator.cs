@@ -1,8 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
-using Microsoft.Extensions.DependencyInjection;
-using QuickSql;
-using Atrium.MultiTenancy;
-
 namespace Atrium.QuickSql;
 
 /// <summary>

@@ -1,6 +1,3 @@
-using Atrium.MultiTenancy;
-using Atrium.Security;
-
 namespace Atrium.Authorization;
 
 /// <summary>Supplies grant information from one source, such as role grants or user grants.</summary>

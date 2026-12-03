@@ -1,8 +1,4 @@
-using System.Data;
 using System.Runtime.ExceptionServices;
-using Microsoft.Extensions.Logging;
-using System.Threading;
-using QuickSql;
 using QuickSql.Transactions;
 using Atrium.Uow;
 

@@ -1,7 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Atrium.Modularity;
-
 namespace Atrium.Data;
 
 /// <summary>Runs seed contributors in the order their modules were registered.</summary>

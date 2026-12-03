@@ -1,5 +1,3 @@
-using System.Security.Claims;
-
 namespace Atrium.Security;
 
 /// <summary>Names shared by the security abstractions.</summary>

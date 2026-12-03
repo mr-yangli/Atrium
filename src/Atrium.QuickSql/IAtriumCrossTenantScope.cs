@@ -1,6 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using QuickSql;
 using Atrium.MultiTenancy;
 
 namespace Atrium.QuickSql;

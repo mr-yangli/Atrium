@@ -1,5 +1,3 @@
-using System.Security.Claims;
-
 namespace Atrium.Security;
 
 /// <summary>Holds the execution principal for the current flow.</summary>

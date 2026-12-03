@@ -2,10 +2,6 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
-using Atrium.Caching;
-using Atrium.Modularity;
-using Atrium.MultiTenancy;
-using Atrium.Security;
 
 namespace Atrium.Authorization;
 

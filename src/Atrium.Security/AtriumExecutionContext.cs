@@ -1,5 +1,3 @@
-using System.Security.Claims;
-
 namespace Atrium.Security;
 
 /// <summary>Ambient execution principal holder for background and system work.</summary>

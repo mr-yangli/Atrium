@@ -1,6 +1,3 @@
-using Atrium.MultiTenancy;
-using Atrium.Security;
-
 namespace Atrium.Authorization;
 
 /// <summary>How an evaluator answered for one resource.</summary>

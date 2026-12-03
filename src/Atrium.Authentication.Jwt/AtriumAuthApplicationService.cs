@@ -1,7 +1,4 @@
-using System.ComponentModel.DataAnnotations;
-using Microsoft.AspNetCore.Mvc;
 using Atrium.AspNetCore.Http;
-using Atrium.AspNetCore.HttpApi;
 using Atrium.Identity;
 
 namespace Atrium.Authentication.Jwt;

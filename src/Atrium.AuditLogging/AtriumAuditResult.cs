@@ -1,9 +1,3 @@
-using Microsoft.Extensions.Options;
-using QuickSql.Metadata;
-using Atrium.Data;
-using System.ComponentModel.DataAnnotations;
-using System.ComponentModel.DataAnnotations.Schema;
-
 namespace Atrium.AuditLogging;
 
 /// <summary>Outcome vocabulary for audit entries.</summary>

@@ -1,7 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-using Atrium.MultiTenancy;
-using Atrium.Security;
-
 namespace Atrium.Authorization;
 
 /// <inheritdoc />

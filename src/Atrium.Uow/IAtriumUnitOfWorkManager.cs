@@ -1,6 +1,3 @@
-using System.Data;
-using Atrium.Modularity;
-
 namespace Atrium.Uow;
 
 /// <summary>Opens and exposes the unit of work for the current scope.</summary>

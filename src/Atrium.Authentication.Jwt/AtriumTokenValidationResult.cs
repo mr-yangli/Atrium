@@ -1,6 +1,3 @@
-using Microsoft.Extensions.Options;
-using Atrium.Identity;
-
 namespace Atrium.Authentication.Jwt;
 
 /// <summary>Outcome of validating an access token.</summary>

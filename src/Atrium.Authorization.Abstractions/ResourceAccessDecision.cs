@@ -1,6 +1,3 @@
-using Atrium.MultiTenancy;
-using Atrium.Security;
-
 namespace Atrium.Authorization;
 
 /// <summary>A resource authorization decision with a safe reason.</summary>

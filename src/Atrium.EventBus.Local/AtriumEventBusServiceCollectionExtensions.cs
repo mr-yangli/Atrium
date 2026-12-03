@@ -1,8 +1,4 @@
-using System.Collections;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Atrium.Modularity;
-using Atrium.Uow;
 
 namespace Atrium.EventBus;
 

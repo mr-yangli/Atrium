@@ -1,6 +1,3 @@
-using System.Data;
-using Atrium.Modularity;
-
 namespace Atrium.Uow;
 
 /// <summary>A store participant that a unit of work drives as one logical write.</summary>

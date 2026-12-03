@@ -1,6 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Atrium.Idempotency;
 
 namespace Atrium.AspNetCore.Idempotency;
 

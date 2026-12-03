@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Options;
 using Atrium.Identity;
 
 namespace Atrium.Authentication.Jwt;

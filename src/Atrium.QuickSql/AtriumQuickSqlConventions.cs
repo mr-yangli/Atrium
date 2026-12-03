@@ -2,7 +2,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using QuickSql;
 using QuickSql.Aop;
-using QuickSql.Tracking;
 using Atrium.Data;
 using Atrium.MultiTenancy;
 using Atrium.Security;

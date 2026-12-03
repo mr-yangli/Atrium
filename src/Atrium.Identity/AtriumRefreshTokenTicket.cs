@@ -1,7 +1,3 @@
-using Microsoft.Extensions.Options;
-using Atrium.Id;
-using Atrium.Results;
-
 namespace Atrium.Identity;
 
 /// <summary>A redeemed or issued refresh token.</summary>

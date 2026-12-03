@@ -1,5 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-
 namespace Atrium.Modularity;
 
 public sealed class AtriumApplicationContext(
