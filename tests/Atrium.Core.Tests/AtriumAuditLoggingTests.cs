@@ -227,6 +227,37 @@ public sealed class AtriumAuditLoggingTests : IDisposable
     }
 
     [Fact]
+    public async Task MalformedJsonResponsesFallBackToTextInsteadOfFailingTheAudit()
+    {
+        var provider = await BuildProviderAsync(static options => options.CaptureResponses = true);
+        using var scope = provider.CreateScope();
+        var audit = scope.ServiceProvider.GetRequiredService<IAtriumAuditLogWriter>();
+        var query = scope.ServiceProvider.GetRequiredService<IAtriumAuditLogQueryService>();
+        var token = TestContext.Current.CancellationToken;
+
+        audit.BeginRequest(new AtriumAuditRequestInfo("POST", "/api/orders"));
+        // A client that hung up mid-write leaves a truncated body behind; the audit row must still be written.
+        audit.SetResponse("""{"total":12,"access""", "application/json");
+        await audit.CompleteRequestAsync(AtriumAuditResult.Success, 200, null, token);
+
+        var entry = Assert.Single(await query.FindAsync(new AtriumAuditLogQuery(Take: 20), token),
+            record => record.HttpMethod == "POST");
+        Assert.True(entry.ResponseCaptured);
+        Assert.Contains("total", entry.ResponseBody, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Redactor_DropsValuesListedAsIgnored()
+    {
+        var options = new AtriumAuditLoggingOptions();
+        options.IgnoredPropertyNames.Add("internalnote");
+        var redactor = new AtriumAuditValueRedactor(Create(options));
+
+        Assert.Null(redactor.Describe("anything", "CustomerInternalNote"));
+        Assert.Equal("kept", redactor.Describe("kept", "Comment"));
+    }
+
+    [Fact]
     public void Redactor_HonoursAdditionalSensitiveNames()
     {
         var options = new AtriumAuditLoggingOptions();
@@ -279,7 +310,7 @@ public sealed class AtriumAuditLoggingTests : IDisposable
         audit.SetResponse("""{"refreshToken":"abc123"}""", "application/json");
         await audit.CompleteRequestAsync(AtriumAuditResult.Success, 200, null, token);
 
-        var entry = Assert.Single(await query.FindAsync(new AtriumAuditLogQuery(Action: "GET"), token));
+        var entry = Assert.Single(await query.FindAsync(new AtriumAuditLogQuery(Take: 20), token), record => record.Url == "/api/orders" && record.HttpMethod == "GET");
         Assert.False(entry.ResponseCaptured);
         Assert.Null(entry.ResponseBody);
         Assert.Equal("GET", entry.HttpMethod);
@@ -301,7 +332,7 @@ public sealed class AtriumAuditLoggingTests : IDisposable
         audit.SetResponse("""{"total":12,"accessToken":"secret-value","note":"ok"}""", "application/json; charset=utf-8");
         await audit.CompleteRequestAsync(AtriumAuditResult.Success, 201, null, token);
 
-        var entry = Assert.Single(await query.FindAsync(new AtriumAuditLogQuery(Action: "POST"), token));
+        var entry = Assert.Single(await query.FindAsync(new AtriumAuditLogQuery(Take: 20), token), record => record.Url == "/api/orders" && record.HttpMethod == "POST");
         Assert.True(entry.ResponseCaptured);
         Assert.Contains("***", entry.ResponseBody, StringComparison.Ordinal);
         Assert.DoesNotContain("secret-value", entry.ResponseBody, StringComparison.Ordinal);
@@ -321,7 +352,7 @@ public sealed class AtriumAuditLoggingTests : IDisposable
         audit.SetResponse("""{"refreshToken":"almost-stored"}""", "application/json");
         await audit.CompleteRequestAsync(AtriumAuditResult.Success, 200, null, token);
 
-        var entry = Assert.Single(await query.FindAsync(new AtriumAuditLogQuery(Action: "POST"), token));
+        var entry = Assert.Single(await query.FindAsync(new AtriumAuditLogQuery(Take: 20), token), record => record.Url == "/api/auth/login" && record.HttpMethod == "POST");
         Assert.False(entry.ResponseCaptured);
         Assert.Null(entry.ResponseBody);
     }
@@ -339,7 +370,7 @@ public sealed class AtriumAuditLoggingTests : IDisposable
         audit.SetResponse("a,b,c", "text/csv");
         await audit.CompleteRequestAsync(AtriumAuditResult.Success, 200, null, token);
 
-        Assert.False(Assert.Single(await query.FindAsync(new AtriumAuditLogQuery(Action: "GET"), token)).ResponseCaptured);
+        Assert.False(Assert.Single(await query.FindAsync(new AtriumAuditLogQuery(Take: 20), token), record => record.Url == "/reports/csv" && record.HttpMethod == "GET").ResponseCaptured);
     }
 
     [Fact]
@@ -367,7 +398,7 @@ public sealed class AtriumAuditLoggingTests : IDisposable
         audit.AddError(outer);
         await audit.CompleteRequestAsync(AtriumAuditResult.Failure, 500, "refund rejected", token);
 
-        var entry = Assert.Single(await query.FindAsync(new AtriumAuditLogQuery(Action: "POST"), token));
+        var entry = Assert.Single(await query.FindAsync(new AtriumAuditLogQuery(Take: 20), token), record => record.Url == "/api/orders/refund" && record.HttpMethod == "POST");
         Assert.Equal(AtriumAuditResult.Failure, entry.Result);
         Assert.Contains("refund rejected", entry.FailureMessage, StringComparison.Ordinal);
 
@@ -450,13 +481,38 @@ public sealed class AtriumAuditLoggingTests : IDisposable
     }
 
     [Fact]
-    public void ResponseContentTypeGateIgnoresCharsetAndAcceptsJsonVendors()
+    public void ResponseContentTypeGateIsTheExactList()
     {
         var options = new AtriumAuditLoggingOptions();
         Assert.True(options.CapturesResponseFor("application/json; charset=utf-8"));
-        Assert.True(options.CapturesResponseFor("application/vnd.acme+json"));
+        Assert.False(options.CapturesResponseFor("application/vnd.acme+json"));
         Assert.False(options.CapturesResponseFor("application/pdf"));
         Assert.False(options.CapturesResponseFor(null));
+
+        // A vendor type is stored only when someone decides that explicitly.
+        options.ResponseContentTypes.Add("application/vnd.acme+json");
+        Assert.True(options.CapturesResponseFor("application/vnd.acme+json"));
+    }
+
+    [Fact]
+    public async Task QueryStringCredentialsAreMaskedOnTheStoredUrl()
+    {
+        using var scope = (await _providerTask).CreateScope();
+        var audit = scope.ServiceProvider.GetRequiredService<IAtriumAuditLogWriter>();
+        var query = scope.ServiceProvider.GetRequiredService<IAtriumAuditLogQueryService>();
+        var token = TestContext.Current.CancellationToken;
+
+        audit.BeginRequest(new AtriumAuditRequestInfo(
+            "GET",
+            "/api/orders?refreshToken=eyJhbGciOi.secret&currency=EUR&page=2"));
+        await audit.CompleteRequestAsync(AtriumAuditResult.Success, 200, null, token);
+
+        var entry = Assert.Single(await query.FindAsync(new AtriumAuditLogQuery(Take: 20), token),
+            record => record.HttpMethod == "GET");
+        Assert.Contains("refreshToken=%2A%2A%2A", entry.Url, StringComparison.Ordinal);
+        Assert.DoesNotContain("eyJhbGciOi", entry.Url, StringComparison.Ordinal);
+        Assert.Contains("currency=EUR", entry.Url, StringComparison.Ordinal);
+        Assert.Contains("page=2", entry.Url, StringComparison.Ordinal);
     }
 
     sealed record Payload(

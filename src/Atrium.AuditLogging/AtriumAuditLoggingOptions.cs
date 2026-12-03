@@ -123,8 +123,9 @@ public sealed class AtriumAuditLoggingOptions
         var mediaType = contentType.Split(';', 2)[0].Trim();
         foreach (var allowed in ResponseContentTypes)
         {
-            if (mediaType.Equals(allowed, StringComparison.OrdinalIgnoreCase)
-                || mediaType.EndsWith("+json", StringComparison.OrdinalIgnoreCase))
+            // Exact list only: a vendor type such as application/vnd.acme.token+json is not "json" for the
+            // purposes of what may be stored, and a wildcard would let any new content type through.
+            if (mediaType.Equals(allowed, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }

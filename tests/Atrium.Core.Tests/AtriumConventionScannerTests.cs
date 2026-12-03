@@ -201,6 +201,25 @@ public sealed class AtriumConventionScannerTests
     [DependsOn(typeof(AtriumIdentityModule))]
     sealed class ScannerProbeModule : AtriumModule;
 
+    [Fact]
+    public void DeclaredServiceMustActuallyBeImplemented()
+    {
+        var services = new ServiceCollection();
+        var exception = Assert.Throws<AtriumModuleException>(() => AtriumConventionScanner.Register(
+            services,
+            typeof(AtriumConventionScannerTests).Assembly,
+            new AtriumConventionDiscovery { Assemblies = [Compile("""
+                using Atrium.Conventions;
+
+                public interface INotImplemented { }
+
+                [AtriumRegisterServices(Services = [typeof(INotImplemented)])]
+                public sealed class Unrelated { }
+                """)] }));
+
+        Assert.Contains("does not implement", exception.Message, StringComparison.Ordinal);
+    }
+
     static Assembly Compile(string source)
     {
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)

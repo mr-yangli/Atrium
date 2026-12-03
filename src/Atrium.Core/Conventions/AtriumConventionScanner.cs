@@ -128,6 +128,15 @@ public static class AtriumConventionScanner
 
         foreach (var contract in contracts)
         {
+            if (!contract.IsAssignableFrom(type))
+            {
+                // A typo in an explicit Services list would otherwise surface as a container failure far
+                // from the attribute that caused it.
+                throw new AtriumModuleException(
+                    $"'{type.FullName}' declares {nameof(AtriumRegisterServicesAttribute)} for " +
+                    $"'{contract.FullName}', which it does not implement.");
+            }
+
             if (CollectionLifetime(contract, out var collectionLifetime))
             {
                 // A collection contract expects every implementation, so two candidates are not ambiguity.
@@ -256,13 +265,16 @@ public static class AtriumConventionScanner
     }
 
     static bool Excluded(string? name)
+        // Only framework and test plumbing is skipped by name. Third-party data libraries (QuickSql, QuickId,
+        // Quick.Redis) cannot implement an Atrium contract without referencing one, and IsCandidate rejects
+        // those assemblies anyway — excluding them by prefix here would also silently drop a host library
+        // named QuickNet.Domain, which is a much worse failure than reading metadata nobody registered.
         => name is null
         || name.StartsWith("System", StringComparison.Ordinal)
         || name.StartsWith("Microsoft", StringComparison.Ordinal)
         || name.StartsWith("netstandard", StringComparison.Ordinal)
         || name.StartsWith("WindowsBase", StringComparison.Ordinal)
         || name.StartsWith("xunit", StringComparison.Ordinal)
-        || name.StartsWith("Quick", StringComparison.Ordinal)
         || name.StartsWith("Newtonsoft", StringComparison.Ordinal);
 
     static IEnumerable<Type> DiscoverTypes(IEnumerable<Assembly> assemblies)

@@ -21,6 +21,9 @@ public sealed class AtriumDbMigratorTests : IDisposable
     /// <summary>Contributors record here, so the assertions can see calls made from inside the container.</summary>
     internal static void Record(string name) => Calls.Add(name);
 
+    /// <summary>Tenant the contributor actually saw, captured inside its own scope.</summary>
+    internal static readonly List<long?> TenantsSeen = [];
+
     /// <summary>Makes the second contributor fail once, to prove an interrupted run resumes rather than repeats.</summary>
     internal static bool ShouldFailSecond { get; set; }
 
@@ -88,7 +91,9 @@ public sealed class AtriumDbMigratorTests : IDisposable
         using var provider = BuildProvider();
         var options = new AtriumMigrationOptions { TenantTargets = [null, 1, 2] };
 
+        TenantsSeen.Clear();
         var report = await AtriumDbMigrator.RunAsync(provider, options, TestContext.Current.CancellationToken);
+        Assert.Equal([null, 1L, 2L], TenantsSeen);
 
         // The version store is host data, so a versioned contributor runs once overall while baselines run per target.
         Assert.Equal(["baseline:baseline", "migrator-first:1", "migrator-second:1", "baseline:baseline", "baseline:baseline"], report.Executed);
@@ -154,6 +159,14 @@ public sealed class AtriumDbMigratorTests : IDisposable
         public ValueTask SeedAsync(DataSeedContext context, CancellationToken cancellationToken)
         {
             Record("baseline");
+            // The point of the record is the ordering inside AtriumDbMigrator: the ambient tenant must be
+            // set before the scope resolves its ORM, or DatabasePerTenant seeds into the wrong database.
+            // Per-tenant connection strings are not exercised here; only the context the contributor sees is.
+            lock (TenantsSeen)
+            {
+                TenantsSeen.Add(context.Services.GetRequiredService<Atrium.MultiTenancy.ICurrentTenant>().Id);
+            }
+
             return ValueTask.CompletedTask;
         }
     }

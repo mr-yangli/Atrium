@@ -59,13 +59,17 @@ public static class AtriumDbMigrator
                 // scope, and an isolated scope also keeps a long seed from holding one context open.
                 using var scope = services.CreateScope();
                 var provider = scope.ServiceProvider;
-                var runner = provider.GetRequiredService<DataSeedRunner>();
-                var unitOfWorkManager = provider.GetRequiredService<IAtriumUnitOfWorkManager>();
-                var contributor = FindContributor(provider, name, version);
 
+                // Context before services: resolving the store builds the scoped ORM, and with
+                // DatabasePerTenant that is the moment a connection string is chosen. The other order seeds
+                // a tenant's rows into whichever database the ambient context pointed at beforehand.
                 using var principal = provider.GetService<IAtriumExecutionContext>()
                     ?.Set(AtriumExecutionPrincipal.System(settings.SystemPrincipalName));
                 using var tenant = provider.GetService<ICurrentTenant>()?.Change(tenantId);
+
+                var runner = provider.GetRequiredService<DataSeedRunner>();
+                var unitOfWorkManager = provider.GetRequiredService<IAtriumUnitOfWorkManager>();
+                var contributor = FindContributor(provider, name, version);
                 var context = new DataSeedContext(provider, tenantId);
 
                 await using var unitOfWork = unitOfWorkManager.Begin();

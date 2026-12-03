@@ -196,6 +196,18 @@ public sealed class AtriumSettingsTests : IDisposable
     }
 
     [Fact]
+    public async Task UserPreferencesWorkWithoutAnyTenant()
+    {
+        // A single-tenant deployment has no tenant to key a subject row by, and refusing that read would
+        // make user settings unusable outside a multi-tenant host.
+        await Scope(userId: "ada").SetAsync("Ui.Theme", "light");
+
+        Assert.Equal("light", await Scope(userId: "ada").GetAsync("Ui.Theme"));
+        Assert.Equal("dark", await Scope(userId: "grace").GetAsync("Ui.Theme"));
+        Assert.Equal("dark", await Scope().GetAsync("Ui.Theme"));
+    }
+
+    [Fact]
     public void StoreAndDefinitionsArriveWithoutManualRegistration()
     {
         using var scope = _provider.CreateScope();

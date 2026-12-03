@@ -835,7 +835,7 @@ correlation id 由 `Atrium.Security` 的 `IAtriumCorrelationIdProvider` 统一�
 | | `SensitiveParameterNames`（与属性名共用脱敏器） | 额外敏感名，子串、大小写不敏感 |
 | 响应内容 | `CaptureResponses` = **`false`** | 默认不记响应体 |
 | | `MaxResponseLength` = `4096` | 超出截断+摘要 |
-| | `ResponseContentTypes` = `["application/json"]` | 只记 JSON，二进制/流不入库 |
+| | `ResponseContentTypes` = `["application/json"]` | **精确列表**：只有列出的媒体类型才落响应体，`application/vnd.acme+json` 这类厂商类型要显式加进来（`+json` 后缀不再自动放行，否则任何新类型都会绕过这条闸门）；二进制/流不入库 |
 | | `IgnoredResponsePathPrefixes` = `["/api/auth"]` | 登录/刷新/登出永久排除，防止 refresh token 落审计库 |
 | 错误明细 | `IncludeExceptionType` = `true` | 异常类型名 |
 | | `IncludeExceptionMessage` = `true` | 消息文本（经脱敏与 `MaxExceptionMessageLength` 截断） |
@@ -852,6 +852,8 @@ correlation id 由 `Atrium.Security` 的 `IAtriumCorrelationIdProvider` 统一�
 - `AtriumAuditLogError`：序号、异常类型、消息、栈（按开关）、来源 action——**错误明细落在这里**，一个请求多条。
 
 响应体作为根表的一个列（`ResponseBody` + `ResponseCaptured` 标记），不再单开表：一个请求只有一份响应。
+
+URL 的查询串在写库前逐值过脱敏器（`?refreshToken=…` 变 `?refreshToken=***`，非敏感值原样保留，敏感名按 `IsSensitive` 判定）：URL 是纯文本列，不走 JSON 遍历，不做这一步就等于把 token 原文存进审计库。响应体解析失败（客户端中途断开、NDJSON）时退化为按文本截断存储，不让审计写入因解析异常抛出。
 
 ### 11.2 Setting
 

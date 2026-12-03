@@ -18,7 +18,9 @@ public sealed class AtriumCorrelationIdProvider : IAtriumCorrelationIdProvider
     public IDisposable Change(string? correlationId)
     {
         var previous = Ambient.Value;
-        var normalized = string.IsNullOrWhiteSpace(correlationId) ? null : correlationId.Trim();
+        // Absent means "no opinion", not "forget it": clearing here would strand whatever this flow already
+        // established, and the log entries and the audit row of one request would carry different ids.
+        var normalized = string.IsNullOrWhiteSpace(correlationId) ? previous : correlationId.Trim();
         if (string.Equals(previous, normalized, StringComparison.Ordinal))
         {
             return NullScope.Instance;

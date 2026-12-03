@@ -110,7 +110,9 @@ public sealed class AtriumQuickSqlSettingStore(QuickSqlOrm orm, IAtriumIdGenerat
         => (tenantId, userId) switch
         {
             (null, null) => "host",
-            (null, not null) => throw new ArgumentException("A user setting row needs a tenant.", nameof(tenantId)),
+            // A single-tenant deployment still has subject preferences, and those rows must not be refused
+            // just because there is no tenant to key them by.
+            (null, not null) => $"u:{userId}",
             (_, null) => $"t:{tenantId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}",
             (_, not null) => $"t:{tenantId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}:u:{userId}",
         };

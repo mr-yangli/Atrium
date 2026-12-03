@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -34,9 +35,9 @@ public sealed class AtriumAuditLogWriter(
     long? _entryId;
     DateTime _startedAt;
     int _lastErrorOrdinal;
-    bool _enlisted;
     bool _requestContext;
     bool _rootWritten;
+    bool _enlisted;
 
     /// <inheritdoc />
     public void BeginRequest(AtriumAuditRequestInfo request)
@@ -48,7 +49,8 @@ public sealed class AtriumAuditLogWriter(
 
         _request = request;
         _requestContext = true;
-        _action ??= request.Method;
+        // The route, not just the verb: "POST" alone groups every write in the application into one bucket.
+        _action ??= $"{request.Method} {request.Url.Split('?', 2)[0]}";
         EnsureStarted();
     }
 
@@ -280,7 +282,7 @@ public sealed class AtriumAuditLogWriter(
             FailureMessage = Truncate(redactor.SummarizeText(failureMessage, settings.MaxExceptionMessageLength), 512),
             MachineName = Truncate(settings.MachineName ?? Environment.MachineName, 128),
             HttpMethod = _request?.Method,
-            Url = Truncate(_request?.Url, 1024),
+            Url = Truncate(RedactQuery(_request?.Url), 1024),
             HttpStatusCode = statusCode ?? _request?.StatusCode,
             ClientIpAddress = Truncate(_request?.ClientIpAddress, 64),
             BrowserUserAgent = Truncate(_request?.BrowserUserAgent, 512),
@@ -288,6 +290,47 @@ public sealed class AtriumAuditLogWriter(
 
         (entry.ResponseBody, entry.ResponseCaptured) = DescribeResponse(settings, entry);
         return entry;
+    }
+
+    /// <summary>
+    /// Redacts query-string values by name. A token passed as <c>?refresh_token=…</c> is a credential in
+    /// the audit table otherwise, and nothing else on this path would have masked it: the URL is stored as
+    /// text, not walked by the JSON redactor.
+    /// </summary>
+    string? RedactQuery(string? url)
+    {
+        if (url is null)
+        {
+            return null;
+        }
+
+        var mark = url.IndexOf('?');
+        if (mark < 0)
+        {
+            return url;
+        }
+
+        var builder = new StringBuilder(url, 0, mark + 1, url.Length);
+        foreach (var pair in url[(mark + 1)..].Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (builder.Length > mark + 1)
+            {
+                builder.Append('&');
+            }
+
+            var equals = pair.IndexOf('=');
+            if (equals < 0)
+            {
+                builder.Append(pair).Append('=');
+                continue;
+            }
+
+            var name = pair[..equals];
+            var value = redactor.Describe(Uri.UnescapeDataString(pair[(equals + 1)..]), name);
+            builder.Append(name).Append('=').Append(Uri.EscapeDataString(value ?? string.Empty));
+        }
+
+        return builder.ToString();
     }
 
     (string? Body, bool Captured) DescribeResponse(AtriumAuditLoggingOptions settings, AtriumAuditLogRecord entry)
@@ -307,10 +350,19 @@ public sealed class AtriumAuditLogWriter(
             return (Truncate(redactor.SummarizeText(_responseBody, settings.MaxResponseLength), 5120), true);
         }
 
-        using var document = JsonDocument.Parse(
-            _responseBody,
-            new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
-        return (Truncate(redactor.ToJson(document.RootElement, settings.MaxResponseLength), 5120), true);
+        try
+        {
+            using var document = JsonDocument.Parse(
+                _responseBody,
+                new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+            return (Truncate(redactor.ToJson(document.RootElement, settings.MaxResponseLength), 5120), true);
+        }
+        catch (JsonException)
+        {
+            // A truncated or NDJSON body is still worth storing as text. Losing the audit row to a parser
+            // error, after the response already reached the client, would be worse than an unstyled value.
+            return (Truncate(redactor.SummarizeText(_responseBody, settings.MaxResponseLength), 5120), true);
+        }
     }
 
     async ValueTask WriteChangesAsync(AtriumAuditLogRecord entry, CancellationToken cancellationToken)
@@ -437,6 +489,8 @@ public sealed class AtriumAuditLogWriter(
             return;
         }
 
+        // One flag is enough because the writer is scoped and a scope hosts exactly one unit of work: a
+        // second Begin throws, so this instance can never face a new transaction to join.
         unitOfWork.Enlist(this);
         _enlisted = true;
     }
