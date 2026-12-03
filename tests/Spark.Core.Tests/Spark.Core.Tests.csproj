@@ -37,6 +37,7 @@
     <ProjectReference Include="..\..\src\Spark.Authorization.Abstractions\Spark.Authorization.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Spark.Authorization\Spark.Authorization.csproj" />
     <ProjectReference Include="..\..\src\Spark.Identity\Spark.Identity.csproj" />
+    <ProjectReference Include="..\..\src\Spark.Authentication.Jwt\Spark.Authentication.Jwt.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- Tenant isolation has to be proven against a live database, not a mock of the ORM. -->

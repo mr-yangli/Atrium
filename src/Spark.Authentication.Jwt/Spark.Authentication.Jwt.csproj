@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Spark.Authentication.Jwt</PackageId>
+    <Description>JWT access token issuance, bearer validation, and refresh flow for Spark.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Spark.Core\Spark.Core.csproj" />
+    <ProjectReference Include="..\Spark.Security\Spark.Security.csproj" />
+    <ProjectReference Include="..\Spark.Identity\Spark.Identity.csproj" />
+    <ProjectReference Include="..\Spark.MultiTenancy.Abstractions\Spark.MultiTenancy.Abstractions.csproj" />
+    <ProjectReference Include="..\Spark.AspNetCore\Spark.AspNetCore.csproj" />
+    <ProjectReference Include="..\Spark.AspNetCore.Scalar\Spark.AspNetCore.Scalar.csproj" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.0" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Spark.Generators\Spark.Generators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false">
+      <PrivateAssets>all</PrivateAssets>
+    </ProjectReference>
+  </ItemGroup>
+</Project>

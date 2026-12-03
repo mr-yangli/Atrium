@@ -418,8 +418,12 @@ public sealed class SparkApplicationEndpointGenerator : IIncrementalGenerator
         }
 
         payloadType = returnType.TypeArguments[0];
-        isApplicationResult = payloadType is INamedTypeSymbol resultType
-            && resultType.OriginalDefinition.ToDisplayString() == "Spark.Results.SparkResult<T>";
+        var resultDefinition = (payloadType as INamedTypeSymbol)?.OriginalDefinition.ToDisplayString();
+
+        // Both result shapes map a failure onto an error status; the valueless one carries no data.
+        isApplicationResult = resultDefinition
+            is "Spark.Results.SparkResult<T>"
+            or "Spark.Results.SparkResult";
         var httpResult = compilation.GetTypeByMetadataName("Microsoft.AspNetCore.Http.IResult");
         if (httpResult is not null
             && (SymbolEqualityComparer.Default.Equals(payloadType, httpResult)
@@ -806,9 +810,16 @@ public sealed class SparkApplicationEndpointGenerator : IIncrementalGenerator
         }
 
         var payloadType = endpoint.PayloadType;
-        var responseType = endpoint.IsApplicationResult && payloadType is INamedTypeSymbol applicationResult
-            ? applicationResult.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
-            : payloadType?.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) ?? "object?";
+
+        // An application result describes the payload inside the envelope, and a valueless result has none.
+        var responseType = payloadType switch
+        {
+            null => "object?",
+            INamedTypeSymbol { Arity: 1 } applicationResult when endpoint.IsApplicationResult =>
+                applicationResult.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+            INamedTypeSymbol { Arity: 0 } when endpoint.IsApplicationResult => "object?",
+            _ => payloadType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+        };
 
         if (payloadType is null)
         {
