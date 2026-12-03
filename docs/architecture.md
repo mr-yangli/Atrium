@@ -35,6 +35,8 @@
 | 租户 | 混合策略：共享数据库与每租户独立数据库按租户配置 |
 | 消息队列 | 本地有界内存队列 + RabbitMQ 持久化生产实现 |
 | 对象映射 | 显式映射契约，优先源代码生成；复杂映射允许手写 |
+| 外部参考 | 每个模块实现前对照 ABP 对应模块（§5.7）；借设计不借命名，不引 ABP Framework 依赖 |
+
 | 数据验证 | API 输入验证 + 应用用例验证 + 领域不变量分层执行 |
 | 对象存储 | MinIO provider + 阿里云 OSS 原生 provider + 本地开发实现；各 provider 独立验证 |
 | 短信 | `Spark.Sms` 契约与 `Spark.Sms.Aliyun` provider 分离 |
@@ -116,6 +118,8 @@ RabbitMQ、身份模块、对象存储 provider、框架本身都应作为**新�
 1. **现代语法与高性能**：以 .NET 11 为目标，使用当前 SDK 支持的最新 C# 语法和 BCL 能力；框架默认启用 `runtime-async=on`。设计时优先异步 I/O、取消令牌、源代码生成、低分配和有界并发，避免阻塞式异步、热路径反射及无界队列。`ValueTask` 等增加 API 复杂度的优化只在适用且经验证时采用。
 2. **按功能审查后提交**：每项功能完成后先检查实现、边界条件、异常与取消语义、线程/资源生命周期和相关测试；运行适用的格式、构建与测试检查。发现问题必须修正并复查，确认无遗留问题后再为该功能创建提交；不把未经审查或验证失败的实现作为完成提交。
 3. **完善且有目的的注释**：公开 API、模块扩展点和不直观的约束应提供清晰的 XML 文档或代码注释；复杂流程说明原因、顺序、不变量及安全/性能取舍。注释与实现保持同步，不重复描述一眼可见的代码行为。
+4. **先对照 ABP 再实现**：每个模块动手前先看 ABP 对应模块的文档与开源源码（对照表见 §5.7），借语义、边界与取舍，不抄 API 名、不引 ABP 包依赖。与 ABP 有意不同的地方必须在文档里写清原因（如 §11.1.1 审计）。
+
 
 ### 3.4 约定注册与扫描
 
@@ -275,7 +279,7 @@ BackgroundJobs.QuickSql -> BackgroundJobs.QuickJob + QuickSql
 
 ## 5. 参考 ABP 的业务模块设计
 
-模块组织参考 [ABP 模块化设计](https://abp.io/docs/latest/framework/architecture/modularity/basics) 的核心思路：以独立模块封装能力、显式声明依赖、分离业务层与基础设施、通过模块生命周期组合成应用。HTTP API 命名参考 ABP 的 [Auto API Controllers](https://abp.io/docs/latest/framework/api-development/auto-controllers)：它是 `AspNetCore.Mvc`/`HttpApi` 集成中的 API 暴露能力，不是名为 `DynamicApi` 的独立 ABP 模块。Spark 采用 Minimal API endpoint 生成，故以 `Spark.AspNetCore.HttpApi` 命名，不照搬 `Mvc` 包名。这里只借鉴架构原则，不复制 ABP API、容器实现或完整框架范围；模块运行于同一个进程，不按模块拆成微服务。
+模块组织参考 [ABP 模块化设计](https://abp.io/docs/latest/framework/architecture/modularity/basics) 的核心思路：以独立模块封装能力、显式声明依赖、分离业务层与基础设施、通过模块生命周期组合成应用。HTTP API 命名参考 ABP 的 [Auto API Controllers](https://abp.io/docs/latest/framework/api-development/auto-controllers)：它是 `AspNetCore.Mvc`/`HttpApi` 集成中的 API 暴露能力，不是名为 `DynamicApi` 的独立 ABP 模块。Spark 采用 Minimal API endpoint 生成，故以 `Spark.AspNetCore.HttpApi` 命名，不照搬 `Mvc` 包名。这里只借鉴架构原则，不复制 ABP API、容器实现或完整框架范围；模块运行于同一个进程，不按模块拆成微服务。 逐个框架模块对应参考哪些 ABP 页面、借什么、明确不借什么，见 §5.7 对照表。
 
 ### 5.1 模块声明与组合
 
@@ -467,6 +471,40 @@ public override void ConfigureServices(SparkModuleContext context)
 4. **持久化契约校验**：QuickSql 的实体契约/生成验证用于实体元数据和数据写入形状等约束，不等于应用请求 DTO 的完整业务验证，也不能取代领域不变量。
 
 `Spark.Validation` 提供有类型的验证器/执行服务、DataAnnotations 默认实现及结构化错误。DataAnnotations 适配器递归验证嵌套对象和集合，并用点号/索引生成稳定成员路径（如 `Address.City`、`Items[0].Name`）；循环对象图只沿当前递归路径去重。动态 API 在调用应用服务前验证 route/query/body 输入参数，跳过 `CancellationToken` 和 `[FromServices]` 依赖。跨字段或依赖服务的规则通过有类型的自定义 validator 实现。第三方验证库可做可选适配器，不应成为 Core/Domain 的强制依赖。ASP.NET Core 异常处理器将 `SparkValidationException` 映射为统一 400 envelope；验证消息必须是安全、面向用户的内容，验证失败不得静默忽略或转换成成功响应。
+
+### 5.7 ABP 对照表
+
+"参考 ABP"落到具体模块上是什么：先看下面这些页面与开源源码（OSS 模块源码在 `github.com/abpframework/abp`，Pro 模块只能看文档），再定 Spark 的接口。命名一律 `Spark.*`，**不引用任何 ABP NuGet 包**（见 §1"明确不做"）。
+
+| Spark 模块 | ABP 参考（docs/latest 下路径） | 借什么 | 明确不借 / 差异 |
+| --- | --- | --- | --- |
+| `Spark.Core`（模块化） | `framework/architecture/modularity/basics` | 模块声明、依赖图拓扑、Pre/Post 配置与初始化阶段 | 不借 `IocManager` 抽象层，直接用 Microsoft DI |
+| 约定注册（§3.4） | `framework/fundamentals/dependency-injection` | `TryAdd` 语义、开放泛型默认仓储、"显式注册优先" | 不做全 AppDomain 扫描；扫描根由宿主限定，AOT 才可预测 |
+| `Spark.AspNetCore`（envelope/异常） | `framework/fundamentals/exception-handling` | 错误码目录、状态映射、"是否把细节给客户端"的开关语义 | 不引 ABP 异常中间件；错误码目录自建 |
+| `Spark.AspNetCore.HttpApi` | `framework/api-development/auto-controllers`、`api-development/versioning` | 约定路由与动词推断、版本来源与弃用策略 | ABP 走 MVC Controller feature provider；本框架编译期生成 Minimal API endpoint |
+| `Spark.Uow` / `Spark.QuickSql` | `framework/architecture/domain-driven-design/unit-of-work` | 作用域、事务传播、失败不掩盖原始异常 | ABP 建在 EF Core 上；QuickSql 是 session-pinned 事务，跨 async 帧语义不同 |
+| `Spark.Data`（过滤/软删/种子） | `framework/infrastructure/data-filtering`、`framework/infrastructure/data-seeding` | 过滤器与软删契约、种子幂等与"只跑一次"的区分 | 租户过滤器 mandatory、不可禁用（ABP 的 MultiTenancy 过滤可关） |
+| `Spark.Security` | `framework/fundamentals/current-user` | 只读已认证 identity 的纪律 | 不引 ABP Security 包，`ICurrentUser` 不查用户库 |
+| `Spark.Authorization[.Abstractions]` | `framework/fundamentals/authorization`、`authorization/resource-based-authorization`、`modules/permission-management` | 权限定义/分组/层级、policy provider、值 provider 分档、资源级授权 | 不做 feature/edition；管理员绕过必须显式且留审计事件 |
+| `Spark.MultiTenancy[.Abstractions]` | `framework/architecture/multi-tenancy`、`modules/tenant-management` | 解析优先级、成员校验、共享库/独立库混合策略 | 不借 ABP 租户 Features 系统 |
+| `Spark.Identity` | `modules/identity`、`modules/account` | 用户/角色/授予/锁定/安全戳的字段与状态机 | **不依赖 ASP.NET Core Identity**（ABP 依赖）；散列用 PBKDF2 |
+| `Spark.Authentication.Jwt` | `modules/openiddict`、`modules/identity-server`（仅对照） | token 生命周期与撤销思路 | 不做完整 OAuth Authorization Server，不引 OpenIddict |
+| `Spark.EventBus.Abstractions` / `.Local` | `framework/infrastructure/event-bus/local` | 本地事件订阅注册、失败传播、与 UoW 的时序关系 | 分布式总线属 Phase 5；集成事件走 Outbox |
+| `Spark.EventBus.RabbitMq` / Outbox | `framework/infrastructure/event-bus/distributed`、`event-bus/distributed/rabbitmq` | topology、retry/DLQ、幂等消费思路 | at-least-once + Inbox 去重，不宣称 exactly-once |
+| `Spark.AuditLogging` | `framework/infrastructure/audit-logging`、`modules/audit-logging` | 四层审计对象、contributor、参数级 `[DisableAuditing]` 屏蔽 | 三点差异见 §11.1.1（响应体、同事务、失败抛出） |
+| `Spark.Settings` | `framework/infrastructure/settings`、`modules/setting-management` | 定义元数据、provider 链、覆盖顺序、敏感项处理 | 不替代 Host 配置与 secret 管理（§11.2） |
+| `Spark.Caching[.QuickRedis]` | `framework/fundamentals/caching`、`fundamentals/caching/redis` | key 命名 / TTL / 版本失效约定、Redis 序列化边界 | 不用 `IDistributedCache` 抽象层；`ISparkCache` 直接含 hash/set/zset |
+| `Spark.BackgroundJobs.QuickJob` | `framework/infrastructure/background-jobs` | job 记录、lease/重试/并发门语义 | 调度器用 QuickJob；持久 store 自研，RabbitMQ 不当 job store |
+| `Spark.BlobStoring[.*]` | `framework/infrastructure/blob-storing`（memory/file-system/database/minio/aliyun 各页） | 容器抽象、provider 能力声明、签名 URL 与私有桶纪律 | 不引 ABP provider 包；MinIO 与 OSS 各写各的，不共享未验证的签名假设 |
+| `Spark.Sms[.Aliyun]` | `framework/infrastructure/sms-sending` | provider 契约与实现分离、发送状态与回执处理 | 阿里云 provider 自研；号码/验证码脱敏 |
+| `Spark.AspNetCore.SignalR` | `framework/real-time/signalr` | 连接鉴权、服务端生成 group key | 不假设 QuickRedis 可直接当 backplane |
+| 可观测性（§12.3） | `framework/fundamentals/logging`、`infrastructure/correlation-id`、`fundamentals/timing` | correlation id 贯穿、时钟抽象要解决的问题 | 直接用 BCL `TimeProvider` 与 `Microsoft.Extensions.Logging`，不建 `Spark.Logging` / `IClock` |
+
+对照时的三条纪律：
+
+1. **借语义不借形状**：ABP 的接口名和类名不搬，只对齐"它解决什么问题、边界在哪、失败怎么表现"。
+2. **栈不同就重做决策**：EF Core、ASP.NET Core Identity、`IDistributedCache`、MVC 这几处 ABP 的前提在 Spark 不成立，照抄等于把不适用的假设一起搬进来。
+3. **差异写进文档**：与 ABP 不同的地方必须在对应小节留下原因，否则下一次会被当成"抄漏了"再改回去。
 
 ## 6. 动态 API 与 HTTP 管线
 
