@@ -122,33 +122,3 @@ public sealed class LocalEventBus(
         return matched;
     }
 }
-
-/// <summary>Registers in-process domain event dispatch.</summary>
-public sealed class AtriumEventBusModule : AtriumModule
-{
-    /// <inheritdoc />
-    public override void ConfigureServices(AtriumModuleContext context)
-    {
-        // The manager is absent in a scope without persistence, which is a valid query-only use case.
-        context.Services.TryAddScoped<IAtriumEventBus>(static provider => new LocalEventBus(
-            provider,
-            provider.GetService<IAtriumUnitOfWorkManager>()));
-    }
-}
-
-/// <summary>Handler registration helpers.</summary>
-public static class AtriumEventBusServiceCollectionExtensions
-{
-    /// <summary>
-    /// Registers a handler for one domain event type. Multiple handlers for the same event run in
-    /// registration order.
-    /// </summary>
-    public static IServiceCollection AddAtriumDomainEventHandler<TEvent, THandler>(this IServiceCollection services)
-        where TEvent : IAtriumDomainEvent
-        where THandler : class, IAtriumDomainEventHandler<TEvent>
-    {
-        ArgumentNullException.ThrowIfNull(services);
-        services.AddTransient<IAtriumDomainEventHandler, THandler>();
-        return services;
-    }
-}

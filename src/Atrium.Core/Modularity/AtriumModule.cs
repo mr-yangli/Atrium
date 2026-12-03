@@ -32,21 +32,3 @@ public abstract class AtriumModule
         AtriumApplicationContext context,
         CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
-
-public sealed class AtriumModuleContext(
-    IServiceCollection services,
-    Type startupModuleType)
-{
-    public IServiceCollection Services { get; } = services;
-
-    public Type StartupModuleType { get; } = startupModuleType;
-}
-
-public sealed class AtriumApplicationContext(
-    IServiceProvider services,
-    Type startupModuleType)
-{
-    public IServiceProvider Services { get; } = services;
-
-    public Type StartupModuleType { get; } = startupModuleType;
-}

@@ -56,11 +56,3 @@ public sealed class DataSeedRunner(IDataSeedVersionStore versions)
         return executed;
     }
 }
-
-/// <summary>Registers the provider-neutral seed runner.</summary>
-public sealed class AtriumDataSeedModule : AtriumModule
-{
-    /// <inheritdoc />
-    public override void ConfigureServices(AtriumModuleContext context)
-        => context.Services.TryAddScoped<DataSeedRunner>();
-}

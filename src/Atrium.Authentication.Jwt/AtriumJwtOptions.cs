@@ -3,25 +3,6 @@ using Atrium.Identity;
 
 namespace Atrium.Authentication.Jwt;
 
-/// <summary>One HMAC signing key and the period it may be used.</summary>
-public sealed class AtriumJwtSigningKey
-{
-    /// <summary>Key identifier written into the token header, so rotation does not invalidate issued tokens.</summary>
-    public required string KeyId { get; init; }
-
-    /// <summary>Base64 encoded secret; at least 32 bytes after decoding for HS256.</summary>
-    public required string Base64Secret { get; init; }
-
-    /// <summary>Whether new tokens are signed with this key. Exactly one key must be active.</summary>
-    public bool IsActiveForSigning { get; init; }
-
-    /// <summary>Optional UTC date from which the key may validate tokens.</summary>
-    public DateTime? NotBeforeUtc { get; init; }
-
-    /// <summary>Optional UTC date after which the key no longer validates tokens.</summary>
-    public DateTime? ExpiresUtc { get; init; }
-}
-
 /// <summary>JWT issuance and validation settings.</summary>
 public sealed class AtriumJwtOptions
 {
@@ -116,56 +97,5 @@ public sealed class AtriumJwtOptions
             throw new InvalidOperationException(
                 $"Exactly one JWT signing key must be active for signing, but {active} are marked active.");
         }
-    }
-}
-
-/// <summary>An issued access token.</summary>
-/// <param name="Token">Compact serialization.</param>
-/// <param name="ExpiresAtUtc">Absolute expiry.</param>
-public readonly record struct AtriumAccessToken(string Token, DateTime ExpiresAtUtc);
-
-/// <summary>Creates and validates the framework's access tokens.</summary>
-/// <remarks>
-/// Only the minimum stable claims are issued. Permissions are resolved from stored grants on each request,
-/// because a claim cannot be revoked once a token is in the wild, and a growing permission list would leak
-/// the application's role model into every client.
-/// </remarks>
-public interface IAtriumAccessTokenIssuer
-{
-    /// <summary>Signs an access token for an account.</summary>
-    AtriumAccessToken Issue(AtriumUser user, IReadOnlyList<string> roleNames);
-
-    /// <summary>
-    /// Validates a token against the configured issuer, audience, keys, and lifetime, and returns the
-    /// account it names. Validation is cryptographic only: the security stamp is compared when a refresh
-    /// token is redeemed, so a revocation takes effect within one short access token lifetime.
-    /// </summary>
-    ValueTask<AtriumTokenValidationResult> ValidateAsync(
-        string token,
-        CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Builds the parameters the ASP.NET Core bearer handler validates with, including the accepted
-    /// algorithms and every key still inside its rotation window.
-    /// </summary>
-    Microsoft.IdentityModel.Tokens.TokenValidationParameters CreateValidationParameters();
-}
-
-/// <summary>Outcome of validating an access token.</summary>
-/// <param name="IsValid">Whether the token may be trusted.</param>
-/// <param name="UserId">Account identifier, when valid.</param>
-/// <param name="TenantId">Tenant the token was issued for, when present.</param>
-/// <param name="Failure">Safe failure reason; never the signature material.</param>
-public readonly record struct AtriumTokenValidationResult(
-    bool IsValid,
-    long? UserId,
-    long? TenantId,
-    string? Failure = null)
-{
-    /// <summary>A refused token.</summary>
-    public static AtriumTokenValidationResult Invalid(string failure)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(failure);
-        return new AtriumTokenValidationResult(false, null, null, failure);
     }
 }

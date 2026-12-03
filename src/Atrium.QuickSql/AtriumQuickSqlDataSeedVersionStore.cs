@@ -7,24 +7,6 @@ using Atrium.Data;
 
 namespace Atrium.QuickSql;
 
-/// <summary>Record of a completed one-time data seed on the current database target.</summary>
-[Table("AtriumDataSeedVersion")]
-public sealed class AtriumDataSeedVersion
-{
-    /// <summary>Hash of the contributor name and version.</summary>
-    [Key]
-    [MaxLength(64)]
-    public string Id { get; set; } = string.Empty;
-
-    [MaxLength(128)]
-    public string Name { get; set; } = string.Empty;
-
-    [MaxLength(64)]
-    public string Version { get; set; } = string.Empty;
-
-    public DateTime ExecutedAt { get; set; }
-}
-
 /// <summary>QuickSql implementation of the versioned seed record store.</summary>
 public sealed class AtriumQuickSqlDataSeedVersionStore(QuickSqlOrm orm, TimeProvider timeProvider) : IDataSeedVersionStore
 {
@@ -76,11 +58,4 @@ public sealed class AtriumQuickSqlDataSeedVersionStore(QuickSqlOrm orm, TimeProv
             CryptographicOperations.ZeroMemory(bytes);
         }
     }
-}
-
-/// <summary>Tells the DbMigrator that the version record table belongs to the data module.</summary>
-public sealed class DataSeedVersionSchemaContributor : IQuickSqlSchemaContributor
-{
-    /// <inheritdoc />
-    public void RegisterEntities(QuickSqlOrm orm) => orm.Schemas.Contract<AtriumDataSeedVersion>();
 }

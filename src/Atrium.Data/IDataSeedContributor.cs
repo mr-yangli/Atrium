@@ -1,10 +1,5 @@
 namespace Atrium.Data;
 
-/// <summary>Context handed to a data seed contributor.</summary>
-/// <param name="Services">Scope services, with the system principal and target tenant already set.</param>
-/// <param name="TenantId">Target tenant identifier, or <see langword="null"/> for the host scope.</param>
-public readonly record struct DataSeedContext(IServiceProvider Services, long? TenantId);
-
 /// <summary>Contributes initial data needed by a module.</summary>
 /// <remarks>
 /// Baseline contributors (<see cref="Version"/> is <see langword="null"/>) run on every migration and
@@ -24,19 +19,4 @@ public interface IDataSeedContributor
 
     /// <summary>Writes the seed data using the supplied scope.</summary>
     ValueTask SeedAsync(DataSeedContext context, CancellationToken cancellationToken);
-}
-
-/// <summary>Records which versioned data seeds have already run for one database target.</summary>
-/// <remarks>
-/// The store is provider-neutral because the runner in <c>Atrium.Data</c> decides ordering and the
-/// persistence adapter decides where the record lives. In multi-tenant setups the store must be scoped
-/// to the target database, not only to the ambient tenant identifier.
-/// </remarks>
-public interface IDataSeedVersionStore
-{
-    /// <summary>Returns whether this version has completed on the current target.</summary>
-    ValueTask<bool> HasExecutedAsync(string name, string version, CancellationToken cancellationToken);
-
-    /// <summary>Marks a version as completed on the current target.</summary>
-    ValueTask RecordAsync(string name, string version, CancellationToken cancellationToken);
 }

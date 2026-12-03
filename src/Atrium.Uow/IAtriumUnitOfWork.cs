@@ -3,36 +3,6 @@ using Atrium.Modularity;
 
 namespace Atrium.Uow;
 
-/// <summary>Options chosen when a unit of work is opened.</summary>
-/// <remarks>
-/// A non-transactional unit of work still drives its participants in one pass, but leaves each store's
-/// own save behavior intact. Read-only or query endpoints can use it to avoid holding a connection open
-/// longer than necessary.
-/// </remarks>
-public sealed class AtriumUnitOfWorkOptions
-{
-    /// <summary>Gets or sets whether participant writes are committed atomically. Defaults to <see langword="true"/>.</summary>
-    public bool IsTransactional { get; set; } = true;
-
-    /// <summary>Gets or sets the isolation level requested for a transactional unit of work.</summary>
-    public IsolationLevel IsolationLevel { get; set; } = IsolationLevel.ReadCommitted;
-}
-
-/// <summary>A store participant that a unit of work drives as one logical write.</summary>
-/// <remarks>
-/// Implementations must not commit independently when the unit of work is transactional; they write to
-/// the store's ambient transaction and let the unit of work settle it. <see cref="RollbackAsync"/> discards
-/// in-memory pending state so a settled batch cannot be saved again from a stale tracker.
-/// </remarks>
-public interface IAtriumUnitOfWorkParticipant
-{
-    /// <summary>Writes pending changes without committing the unit of work's transaction.</summary>
-    ValueTask SaveChangesAsync(CancellationToken cancellationToken);
-
-    /// <summary>Discards pending in-memory changes after a rollback.</summary>
-    ValueTask RollbackAsync(CancellationToken cancellationToken);
-}
-
 /// <summary>An explicit unit of work boundary.</summary>
 /// <remarks>
 /// Begin happens synchronously so a store can install its transaction in the caller's execution frame;
@@ -89,21 +59,3 @@ public interface IAtriumUnitOfWork : IAsyncDisposable
     /// </remarks>
     void AddPostCommit(Func<CancellationToken, ValueTask> callback);
 }
-
-/// <summary>Opens and exposes the unit of work for the current scope.</summary>
-/// <remarks>
-/// A scope hosts at most one unit of work for its lifetime because it maps to one store session/connection.
-/// Host code that needs a second independent transaction must create a second scope.
-/// </remarks>
-public interface IAtriumUnitOfWorkManager
-{
-    /// <summary>Gets the active unit of work, or <see langword="null"/> when none has been opened.</summary>
-    IAtriumUnitOfWork? Current { get; }
-
-    /// <summary>Opens a unit of work in the caller's synchronous execution frame.</summary>
-    IAtriumUnitOfWork Begin(AtriumUnitOfWorkOptions? options = null);
-}
-
-/// <summary>Registers the provider-neutral unit of work contracts.</summary>
-/// <remarks>A persistence adapter (such as <c>Atrium.QuickSql</c>) supplies the manager implementation.</remarks>
-public sealed class AtriumUowModule : AtriumModule;

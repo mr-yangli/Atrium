@@ -146,15 +146,3 @@ public sealed class AtriumTenantResolver(
 
     readonly record struct ClaimTenant(bool Present, long? Id, bool Malformed);
 }
-
-/// <summary>Blocks client selected tenants until an identity layer supplies real membership data.</summary>
-sealed class DenyAllTenantMemberValidator : ITenantMemberValidator
-{
-    public ValueTask<bool> IsMemberAsync(
-        string? userId,
-        long tenantId,
-        CancellationToken cancellationToken) => ValueTask.FromResult(false);
-}
-
-internal sealed record TenantResolveContext(IServiceProvider Services, CancellationToken CancellationToken)
-    : ITenantResolveContext;

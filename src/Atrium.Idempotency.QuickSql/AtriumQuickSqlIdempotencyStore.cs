@@ -9,45 +9,6 @@ using Atrium.Uow;
 
 namespace Atrium.Idempotency.QuickSql;
 
-/// <summary>Persistent idempotency key record. The stable key keeps the table bounded by (partition, operation, key).</summary>
-[Table("AtriumIdempotency")]
-public sealed class AtriumIdempotencyRecord
-{
-    internal const int InProgress = 1;
-    internal const int Completed = 2;
-
-    /// <summary>Stable hash of partition, operation and idempotency key.</summary>
-    [Key]
-    [MaxLength(64)]
-    public string Id { get; set; } = string.Empty;
-
-    /// <summary>Hex SHA-256 of the request fingerprint.</summary>
-    [MaxLength(64)]
-    public string Fingerprint { get; set; } = string.Empty;
-
-    /// <summary>Lease owned by the request currently executing the operation.</summary>
-    [MaxLength(64)]
-    public string LeaseId { get; set; } = string.Empty;
-
-    /// <summary><see cref="InProgress"/> or <see cref="Completed"/>.</summary>
-    public int Status { get; set; }
-
-    /// <summary>UTC instant after which the key may be reused.</summary>
-    public DateTime ExpiresAt { get; set; }
-
-    public int ResponseStatus { get; set; }
-
-    public string? ResponseContentType { get; set; }
-
-    public byte[]? ResponseBody { get; set; }
-
-    public string ResponseHeaders { get; set; } = "{}";
-
-    public DateTime CreatedAt { get; set; }
-
-    public DateTime? CompletedAt { get; set; }
-}
-
 /// <summary>QuickSql implementation of the idempotency store, joining the ambient unit of work on completion.</summary>
 /// <remarks>
 /// Acquisition is committed immediately in its own short transaction so other requests can observe the
