@@ -11,7 +11,7 @@ internal sealed class AtriumWriteConventions(
     ICurrentTenant? tenant,
     ICurrentUser? user,
     TimeProvider clock,
-    IAtriumEntityChangeSink? entityAuditSink)
+    Func<IAtriumEntityChangeSink?>? entityAuditSinkFactory)
 {
     public const string TenantIdMember = nameof(ITenantEntity.TenantId);
     public const string CreationTimeMember = nameof(ICreationAudited.CreationTime);
@@ -27,8 +27,30 @@ internal sealed class AtriumWriteConventions(
 
     public TimeProvider Clock { get; } = clock;
 
-    /// <summary>Audit sink, or <see langword="null"/> when capture is off or no audit module is registered.</summary>
-    public IAtriumEntityChangeSink? EntityAuditSink { get; } = entityAuditSink;
+    IAtriumEntityChangeSink? _entityAuditSink;
+    bool _entityAuditSinkResolved;
+
+    /// <summary>
+    /// Audit sink, or <see langword="null"/> when capture is off or no audit module is registered.
+    /// </summary>
+    /// <remarks>
+    /// Resolved on first use rather than in the constructor: these conventions are built while the scoped
+    /// <c>QuickSqlOrm</c> is being created, and a sink that writes to the database needs that same ORM, so an
+    /// eager lookup re-enters the ORM factory and the container waits on its own in-progress lock forever.
+    /// </remarks>
+    public IAtriumEntityChangeSink? EntityAuditSink
+    {
+        get
+        {
+            if (!_entityAuditSinkResolved)
+            {
+                _entityAuditSinkResolved = true;
+                _entityAuditSink = entityAuditSinkFactory?.Invoke();
+            }
+
+            return _entityAuditSink;
+        }
+    }
 
     /// <summary>Applies tenant assignment, audit stamps, and the cross-tenant write guard.</summary>
     public void StampInsert(object entity)

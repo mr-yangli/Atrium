@@ -72,7 +72,7 @@ internal static class AtriumQuickSqlConventions
                 : null,
             options.ApplyAuditFields ? services.GetService<ICurrentUser>() : null,
             services.GetService<TimeProvider>() ?? TimeProvider.System,
-            options.AuditEntityChanges ? services.GetService<IAtriumEntityChangeSink>() : null);
+            options.AuditEntityChanges ? () => services.GetService<IAtriumEntityChangeSink>() : null);
     }
 
     static void OnAuditValue(AuditValueEvent args, AtriumWriteConventions conventions)
