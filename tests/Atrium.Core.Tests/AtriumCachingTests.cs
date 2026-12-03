@@ -187,16 +187,84 @@ public sealed class AtriumCachingTests
     }
 
     [Fact]
-    public async Task Store_EvictsSoonestExpiringEntriesBeyondSizeLimit()
+    public async Task CountersAndTtlBehaveAsTheContractDocuments()
     {
-        var cache = CreateCache(new AtriumCachingOptions { SizeLimit = 2 });
-        await cache.SetAsync("short", "a", TimeSpan.FromMinutes(1));
-        await cache.SetAsync("long", "b", TimeSpan.FromMinutes(60));
-        await cache.SetAsync("medium", "c", TimeSpan.FromMinutes(10));
+        var time = new TestTimeProvider(Now);
+        var cache = CreateCache(time);
 
-        Assert.Null(await cache.GetAsync<string>("short"));
-        Assert.NotNull(await cache.GetAsync<string>("long"));
-        Assert.NotNull(await cache.GetAsync<string>("medium"));
+        Assert.Equal(1, await cache.IncrementAsync("rate:1"));
+        Assert.Equal(4, await cache.IncrementAsync("rate:1", 3));
+        Assert.True(await cache.KeyExistsAsync("rate:1"));
+        Assert.Null(await cache.TtlAsync("absent"));
+
+        await cache.SetAsync("session", "value", TimeSpan.FromMinutes(10));
+        Assert.NotNull(await cache.TtlAsync("session"));
+        Assert.True(await cache.ExpireAsync("session", TimeSpan.FromMinutes(1)));
+        time.Advance(TimeSpan.FromMinutes(2));
+        Assert.False(await cache.KeyExistsAsync("session"));
+        Assert.False(await cache.ExpireAsync("session", TimeSpan.FromMinutes(1)));
+    }
+
+    [Fact]
+    public async Task HashFieldsRoundTripAndIncrement()
+    {
+        var cache = CreateCache();
+
+        await cache.HashSetAsync("profile:1", new Dictionary<string, string> { ["name"] = "Ada", ["city"] = "Vienna" });
+        await cache.HashSetAsync("profile:1", "nickname", "al");
+
+        Assert.Equal("Ada", await cache.HashGetAsync("profile:1", "name"));
+        Assert.Equal(3, (await cache.HashGetAllAsync("profile:1")).Count);
+        Assert.True(await cache.HashExistsAsync("profile:1", "nickname"));
+        Assert.Null(await cache.HashGetAsync("profile:1", "missing"));
+        Assert.Equal(1L, await cache.HashDeleteAsync("profile:1", ["city", "gone"]));
+        Assert.Equal(7L, await cache.HashIncrementAsync("profile:1", "logins", 7));
+        Assert.Equal(12L, await cache.HashIncrementAsync("profile:1", "logins", 5));
+        Assert.Equal("12", await cache.HashGetAsync("profile:1", "logins"));
+    }
+
+    [Fact]
+    public async Task SetMembersAreUniqueAndRemovable()
+    {
+        var cache = CreateCache();
+
+        Assert.Equal(2L, await cache.SetAddAsync("tags", ["a", "b", "a"]));
+        Assert.Equal(["a", "b"], await cache.SetMembersAsync("tags"));
+        Assert.True(await cache.SetContainsAsync("tags", "b"));
+        Assert.False(await cache.SetContainsAsync("tags", "z"));
+        Assert.Equal(1L, await cache.SetRemoveAsync("tags", ["b"]));
+        Assert.Empty(await cache.SetMembersAsync("missing"));
+    }
+
+    [Fact]
+    public async Task SortedSetRangeOrdersByScore()
+    {
+        var cache = CreateCache();
+
+        await cache.SortedSetAddAsync("board", new Dictionary<string, double> { ["ada"] = 12, ["grace"] = 30, ["al"] = 5 });
+
+        Assert.Equal(["al", "ada"], await cache.SortedSetRangeAsync("board", 0, 1));
+        Assert.Equal(["grace"], await cache.SortedSetRangeAsync("board", -1, -1));
+        Assert.Equal(30d, await cache.SortedSetScoreAsync("board", "grace"));
+        Assert.Null(await cache.SortedSetScoreAsync("board", "missing"));
+        // Re-adding an existing member updates the score without growing the set.
+        Assert.Equal(0L, await cache.SortedSetAddAsync("board", new Dictionary<string, double> { ["al"] = 99 }));
+        Assert.Equal(["ada", "grace", "al"], await cache.SortedSetRangeAsync("board", 0, -1));
+    }
+
+    [Fact]
+    public async Task RemoveByPatternAlsoDropsHashAndSetEntries()
+    {
+        var cache = CreateCache();
+        await cache.SetAsync("perm:1", "value", TimeSpan.FromMinutes(5));
+        await cache.HashSetAsync("perm:2", "field", "value");
+        await cache.SetAddAsync("other", ["member"]);
+
+        await cache.RemoveByPrefixAsync("perm:");
+
+        Assert.Null(await cache.GetAsync<string>("perm:1"));
+        Assert.Empty(await cache.HashGetAllAsync("perm:2"));
+        Assert.Single(await cache.SetMembersAsync("other"));
     }
 
     [Fact]
@@ -209,32 +277,37 @@ public sealed class AtriumCachingTests
     }
 
     [Fact]
-    public async Task AtriumCachingModule_ValidatesBoundsOnStart()
+    public void AtriumCachingModule_RegistersNoProvider()
     {
-        var builder = Host.CreateApplicationBuilder();
-        builder.Services.Configure<AtriumCachingOptions>(options => options.SizeLimit = 0);
-        builder.Services.AddAtriumApplication<CachingHostModule>();
-        using var host = builder.Build();
+        var services = new ServiceCollection();
+        // The scan is switched off to see what the module alone provides: a host with no provider must fail
+        // loudly when something needs a cache, rather than silently getting a node-local one.
+        services.AddAtriumApplication<CacheConsumerModule>(static discovery => discovery.IsEnabled = false);
+        using var provider = services.BuildServiceProvider();
 
-        await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync());
+        Assert.Null(provider.GetService<IAtriumCache>());
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => provider.GetRequiredService<Atrium.Authorization.IAtriumPermissionCache>());
+        Assert.Contains(nameof(IAtriumCache), exception.Message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void AtriumCachingModule_RegistersSharedCacheInstance()
+    public void HostProvidedCacheIsResolvable()
     {
         var services = new ServiceCollection();
+        services.AddSingleton(TimeProvider.System);
         services.AddAtriumApplication<CachingHostModule>();
         using var provider = services.BuildServiceProvider();
 
-        var cache = provider.GetRequiredService<IAtriumCache>();
-
-        Assert.Same(cache, provider.GetRequiredService<IAtriumCache>());
-        Assert.IsType<AtriumMemoryCache>(cache);
+        Assert.NotNull(provider.GetRequiredService<IAtriumCache>());
+        Assert.Same(provider.GetRequiredService<IAtriumCache>(), provider.GetRequiredService<IAtriumCache>());
     }
 
-    static AtriumMemoryCache CreateCache(AtriumCachingOptions? options = null, TestTimeProvider? time = null)
-        => new(time ?? new TestTimeProvider(Now), options ?? new AtriumCachingOptions());
+    static AtriumTestCache CreateCache(TestTimeProvider? time = null) => new(time ?? new TestTimeProvider(Now));
 
     [DependsOn(typeof(AtriumCachingModule))]
     sealed class CachingHostModule : AtriumModule;
+
+    [DependsOn(typeof(AtriumCachingModule), typeof(Atrium.Authorization.AtriumAuthorizationModule))]
+    sealed class CacheConsumerModule : AtriumModule;
 }

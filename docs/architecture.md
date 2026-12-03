@@ -883,9 +883,9 @@ correlation id 由 `Atrium.Security` 的 `IAtriumCorrelationIdProvider` 统一�
 
 `Atrium.Caching` 只提供 provider-neutral 缓存契约，**框架不带任何默认实现，也不引用任何 Redis 客户端**；`Atrium.Caching.QuickRedis` 是默认集成方案，把契约适配到 QuickRedis，并且是唯一引用客户端库的程序集——以后换别的 Redis 客户端只动这一颗，业务代码不改。选择哪个 provider 由**运行项目**决定：框架模块（含 `Atrium.AspNetCore`）不注册 provider，宿主在组合根显式接入。
 
-契约面（够用即可，不镜像全部 Redis 命令）：string 读写 + TTL + 区分未命中与缓存的 null + `GetOrAdd`、键管理（`KeyExists/Delete/Expire/Ttl/Increment`）、Hash 全套（`HSet/HGet/HGetAll/HDel/HExists/HIncrBy`）、Set 全套（`SAdd/SMembers/SRem/SIsMember`）、ZSet（`ZAdd/ZRange/ZScore`），以及 glob 模式删除（`*`）。**不做 list / stream / pub-sub**：那是消息与失效广播的职责，混进缓存契约会把两件事搅在一起。
+契约面（够用即可，不镜像全部 Redis 命令；实现名统一带 `Async`，见 `IAtriumCache`）：string 读写 + TTL + 区分未命中与缓存的 null + `GetOrAddAsync`、键管理（`KeyExistsAsync` / `RemoveAsync` / `ExpireAsync` / `TtlAsync` / `IncrementAsync`）、Hash 全套（`HashSetAsync` 单字段与批量 / `HashGetAsync` / `HashGetAllAsync` / `HashDeleteAsync` / `HashExistsAsync` / `HashIncrementAsync`）、Set 全套（`SetAddAsync` / `SetMembersAsync` / `SetRemoveAsync` / `SetContainsAsync`）、ZSet（`SortedSetAddAsync` / `SortedSetRangeAsync` 按 rank 且支持负下标 / `SortedSetScoreAsync`），以及 glob 模式删除（`RemoveByPrefixAsync` / `RemoveByPatternAsync`，`*` 匹配任意段）。`TtlAsync` 的三态按 Redis 语义映射：键不存在 → null，无过期时间 → `TimeSpan.Zero`。**不做 list / stream / pub-sub**：那是消息与失效广播的职责，混进缓存契约会把两件事搅在一起。
 
-- 框架不再提供进程内 provider：多实例不一致是隐性正确性问题，静默退化比启动失败更难查。需要单进程/测试场景时由调用方自备替身（测试册内 fake 不算产品实现）。
+- 框架不再提供进程内 provider：多实例不一致是隐性正确性问题，静默退化比启动失败更难查。需要单进程/测试场景时由调用方自备替身（测试册的 `AtriumTestCache` 走 §3.4 的约定注册，用 `AtriumCacheSingleFlight` 保持并发合并语义与 provider 一致，不算产品实现）。宿主没接 provider 而图里有东西要 `IAtriumCache` 时，解析在启动期就抛，`AtriumCachingTests` 钉住这条行为。
 
 失效与键设计：键必须带命名空间段（如 `authz:grants:t{tenantId}:u{subject}`），使"按主体 / 按租户 / 全量"三类失效都只等于一次前缀或 glob 删除；provider 只在配置的 `KeyPrefix` 命名空间内匹配与删除，`ClearAsync` 不执行 FLUSHDB；容量与淘汰交给服务端 `maxmemory` 策略，Redis 5.0 无字段级 TTL，所以只使用键级 TTL。冷键并发合并是进程内的（两个节点同时未命中会各跑一次工厂），跨节点去重不在缓存契约里承诺。
 

@@ -138,6 +138,216 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
     public ValueTask ClearAsync(CancellationToken cancellationToken = default)
         => RemoveByPatternAsync("*", cancellationToken);
 
+    public ValueTask<bool> KeyExistsAsync(string key, CancellationToken cancellationToken = default)
+    {
+        ThrowIfInvalidKey(key);
+        return _redis.ExistsAsync(_prefix + key, cancellationToken);
+    }
+
+    public ValueTask<bool> ExpireAsync(string key, TimeSpan ttl, CancellationToken cancellationToken = default)
+    {
+        ThrowIfInvalidKey(key);
+        ValidateTtl(ttl);
+        return _redis.ExpireAsync(_prefix + key, ttl, cancellationToken);
+    }
+
+    public async ValueTask<TimeSpan?> TtlAsync(string key, CancellationToken cancellationToken = default)
+    {
+        ThrowIfInvalidKey(key);
+        var seconds = await _redis.TtlAsync(_prefix + key, cancellationToken).ConfigureAwait(false);
+        // Redis answers -2 for a missing key and -1 for one that never expires; the contract says null and Zero.
+        return seconds switch
+        {
+            < 0 => seconds == -1 ? TimeSpan.Zero : null,
+            _ => TimeSpan.FromSeconds(seconds),
+        };
+    }
+
+    public ValueTask<long> IncrementAsync(
+        string key,
+        long delta = 1,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowIfInvalidKey(key);
+        return _redis.IncrByAsync(_prefix + key, delta, cancellationToken);
+    }
+
+    public async ValueTask HashSetAsync(
+        string key,
+        string field,
+        string value,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowArguments(key, field);
+        await _redis.HSetAsync(_prefix + key, field, value, cancellationToken).ConfigureAwait(false);
+    }
+
+    public ValueTask HashSetAsync(
+        string key,
+        IReadOnlyDictionary<string, string> fields,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowIfInvalidKey(key);
+        ArgumentNullException.ThrowIfNull(fields);
+        return fields.Count == 0 ? ValueTask.CompletedTask : _redis.HMSetAsync(_prefix + key, fields, cancellationToken);
+    }
+
+    public async ValueTask<string?> HashGetAsync(
+        string key,
+        string field,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowArguments(key, field);
+        var value = await _redis.HGetAsync(_prefix + key, field, cancellationToken).ConfigureAwait(false);
+        return value.ToNullableString();
+    }
+
+    public async ValueTask<IReadOnlyDictionary<string, string>> HashGetAllAsync(
+        string key,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowIfInvalidKey(key);
+        var entries = await _redis.HGetAllAsync(_prefix + key, cancellationToken).ConfigureAwait(false);
+        var result = new Dictionary<string, string>(entries.Count, StringComparer.Ordinal);
+        foreach (var entry in entries)
+        {
+            result[entry.Key] = entry.Value.ToNullableString() ?? string.Empty;
+        }
+
+        return result;
+    }
+
+    public ValueTask<long> HashDeleteAsync(
+        string key,
+        IReadOnlyList<string> fields,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowIfInvalidKey(key);
+        ArgumentNullException.ThrowIfNull(fields);
+        return fields.Count == 0 ? ValueTask.FromResult(0L) : _redis.HDelAsync(_prefix + key, fields, cancellationToken);
+    }
+
+    public ValueTask<bool> HashExistsAsync(
+        string key,
+        string field,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowArguments(key, field);
+        return _redis.HExistsAsync(_prefix + key, field, cancellationToken);
+    }
+
+    public ValueTask<long> HashIncrementAsync(
+        string key,
+        string field,
+        long delta,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowArguments(key, field);
+        return _redis.HIncrByAsync(_prefix + key, field, delta, cancellationToken);
+    }
+
+    public ValueTask<long> SetAddAsync(
+        string key,
+        IReadOnlyList<string> members,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowIfInvalidKey(key);
+        cancellationToken.ThrowIfCancellationRequested();
+        return members.Count == 0
+            ? ValueTask.FromResult(0L)
+            : _redis.SAddAsync(_prefix + key, [.. members]);
+    }
+
+    public async ValueTask<IReadOnlyList<string>> SetMembersAsync(
+        string key,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowIfInvalidKey(key);
+        return await TextsAsync(await _redis.SMembersAsync(_prefix + key, cancellationToken).ConfigureAwait(false));
+    }
+
+    public ValueTask<long> SetRemoveAsync(
+        string key,
+        IReadOnlyList<string> members,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowIfInvalidKey(key);
+        cancellationToken.ThrowIfCancellationRequested();
+        return members.Count == 0
+            ? ValueTask.FromResult(0L)
+            : _redis.SRemAsync(_prefix + key, [.. members]);
+    }
+
+    public ValueTask<bool> SetContainsAsync(string key, string member, CancellationToken cancellationToken = default)
+    {
+        ThrowArguments(key, member);
+        return _redis.SIsMemberAsync(_prefix + key, member, cancellationToken);
+    }
+
+    public ValueTask<long> SortedSetAddAsync(
+        string key,
+        IReadOnlyDictionary<string, double> members,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowIfInvalidKey(key);
+        ArgumentNullException.ThrowIfNull(members);
+        if (members.Count == 0)
+        {
+            return ValueTask.FromResult(0L);
+        }
+
+        var pairs = new List<KeyValuePair<double, string>>(members.Count);
+        foreach (var member in members)
+        {
+            pairs.Add(new KeyValuePair<double, string>(member.Value, member.Key));
+        }
+
+        return _redis.ZAddAsync(_prefix + key, pairs, cancellationToken);
+    }
+
+    public async ValueTask<IReadOnlyList<string>> SortedSetRangeAsync(
+        string key,
+        long start,
+        long stop,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowIfInvalidKey(key);
+        return await TextsAsync(await _redis
+            .ZRangeAsync(_prefix + key, start, stop, withScores: false, cancellationToken)
+            .ConfigureAwait(false));
+    }
+
+    public async ValueTask<double?> SortedSetScoreAsync(
+        string key,
+        string member,
+        CancellationToken cancellationToken = default)
+    {
+        ThrowArguments(key, member);
+        var value = await _redis.ZScoreAsync(_prefix + key, member, cancellationToken).ConfigureAwait(false);
+        var text = value.ToNullableString();
+        return text is not null && double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var score)
+            ? score
+            : null;
+    }
+
+    static void ThrowArguments(string key, string field)
+    {
+        ThrowIfInvalidKey(key);
+        ArgumentException.ThrowIfNullOrWhiteSpace(field);
+    }
+
+    static async ValueTask<IReadOnlyList<string>> TextsAsync(RedisValue[] values)
+    {
+        var result = new string[values.Length];
+        for (var index = 0; index < values.Length; index++)
+        {
+            result[index] = values[index].ToNullableString() ?? string.Empty;
+        }
+
+        await ValueTask.CompletedTask;
+        return result;
+    }
+
     async ValueTask SetEntryAsync<T>(
         string key,
         AtriumCacheEntry<T> entry,

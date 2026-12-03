@@ -47,7 +47,7 @@
 - [x] 实现领域事件调度及提交前/提交后处理语义（UoW pre/post-commit 挂点 + `Atrium.EventBus.Local`，participant 仅在确有提交前回调时二次保存）。
 - [x] 实现 provider-neutral 缓存契约与 QuickRedis provider，权限失效改为模式删除，跨实例即时可见。
 - [x] 审计按 §11.1.1 补全：四类记录（根/动作/变更/错误）、请求参数摘要、响应内容（默认关，永久排除 `/api/auth`）、错误明细三段（栈与 `Data` 默认不入库）、`[DisableAtriumAuditing]` 支持类型/方法/参数/属性、忽略清单与脱敏器可配置、`UseAtriumAuditLogging()` 中间件（在 `Atrium.AspNetCore`，理由见 §11.1.1）。测试册含 6 个活宿主用例。
-- [ ] `IAtriumCache` 扩面（键管理 / Hash / Set / ZSet，不做 list/stream/pub-sub），移除框架内进程内 provider，provider 由运行项目接入，缺 provider 启动期抛错。
+- [x] `IAtriumCache` 扩面（键管理 / Hash / Set / ZSet，不做 list/stream/pub-sub），删除框架内进程内 provider 与 `AtriumCachingOptions`，provider 由运行项目接入，缺 provider 时解析在启动期抛错；测试册用 `AtriumTestCache`（约定注册）离线跑，新命令族另有 3 个活 Redis 用例。
 - [ ] 实现设置存储与覆盖规则（系统默认 → 系统配置 → 租户 → 用户，敏感项不回显）。
 - [ ] 覆盖迁移重跑、种子幂等、事务失败恢复和事件顺序测试。
 

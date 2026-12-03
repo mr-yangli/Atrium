@@ -128,6 +128,69 @@ public sealed class AtriumRedisCachingTests
         Assert.Null(await firstPermission.GetAsync(1, "user-7", TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task HashFieldsRoundTripOnTheServer()
+    {
+        await RedisTarget.SkipUnlessAvailableAsync();
+
+        var (redis, cache) = await CreateCacheAsync();
+        await using var _ = redis;
+
+        await cache.HashSetAsync("profile:1", new Dictionary<string, string> { ["name"] = "Ada", ["city"] = "Vienna" });
+        await cache.HashSetAsync("profile:1", "nickname", "al");
+
+        Assert.Equal("Ada", await cache.HashGetAsync("profile:1", "name"));
+        Assert.Equal(3, (await cache.HashGetAllAsync("profile:1")).Count);
+        Assert.True(await cache.HashExistsAsync("profile:1", "nickname"));
+        Assert.Null(await cache.HashGetAsync("profile:1", "missing"));
+        Assert.Equal(12L, await cache.HashIncrementAsync("profile:1", "logins", 12));
+        Assert.Equal("12", await cache.HashGetAsync("profile:1", "logins"));
+        Assert.Equal(1L, await cache.HashDeleteAsync("profile:1", ["city", "gone"]));
+    }
+
+    [Fact]
+    public async Task SetsAndSortedSetsUseServerSemantics()
+    {
+        await RedisTarget.SkipUnlessAvailableAsync();
+
+        var (redis, cache) = await CreateCacheAsync();
+        await using var _ = redis;
+
+        Assert.Equal(2L, await cache.SetAddAsync("tags", ["a", "b", "a"]));
+        Assert.Equal(["a", "b"], (await cache.SetMembersAsync("tags")).Order().ToArray());
+        Assert.True(await cache.SetContainsAsync("tags", "b"));
+        Assert.Equal(1L, await cache.SetRemoveAsync("tags", ["b"]));
+
+        await cache.SortedSetAddAsync("board", new Dictionary<string, double> { ["ada"] = 12, ["grace"] = 30, ["al"] = 5 });
+        Assert.Equal(["al", "ada"], await cache.SortedSetRangeAsync("board", 0, 1));
+        Assert.Equal(["grace"], await cache.SortedSetRangeAsync("board", -1, -1));
+        Assert.Equal(30d, await cache.SortedSetScoreAsync("board", "grace"));
+        Assert.Null(await cache.SortedSetScoreAsync("board", "missing"));
+    }
+
+    [Fact]
+    public async Task CountersTtlAndExistenceFollowTheServer()
+    {
+        await RedisTarget.SkipUnlessAvailableAsync();
+
+        var (redis, cache) = await CreateCacheAsync();
+        await using var _ = redis;
+
+        Assert.Equal(1L, await cache.IncrementAsync("rate:1"));
+        Assert.Equal(4L, await cache.IncrementAsync("rate:1", 3));
+        Assert.True(await cache.KeyExistsAsync("rate:1"));
+        // Redis reports -1 for a key with no expiry, which the contract maps to TimeSpan.Zero.
+        Assert.Equal(TimeSpan.Zero, await cache.TtlAsync("rate:1"));
+        Assert.Null(await cache.TtlAsync("absent-key"));
+
+        await cache.SetAsync("session", "value", TimeSpan.FromMinutes(10));
+        var ttl = await cache.TtlAsync("session");
+        Assert.NotNull(ttl);
+        Assert.True(ttl > TimeSpan.Zero && ttl <= TimeSpan.FromMinutes(10));
+        Assert.True(await cache.ExpireAsync("session", TimeSpan.FromSeconds(2)));
+        Assert.False(await cache.ExpireAsync("absent-key", TimeSpan.FromSeconds(2)));
+    }
+
     static Microsoft.Extensions.Options.IOptions<AtriumAuthorizationOptions> MicrosoftOptions(TimeSpan ttl)
         => new OptionsWrapper<AtriumAuthorizationOptions>(new AtriumAuthorizationOptions { CacheDuration = ttl });
 
