@@ -6,6 +6,7 @@ using Spark.Data;
 using Spark.Modularity;
 using Spark.MultiTenancy;
 using Spark.Security;
+using Spark.Uow;
 
 namespace Spark.QuickSql;
 
@@ -17,13 +18,18 @@ namespace Spark.QuickSql;
 /// The host still chooses the database and calls <see cref="SparkQuickSqlServiceCollectionExtensions"/>;
 /// this module supplies the contracts the conventions resolve from the request or job scope.
 /// </remarks>
-[DependsOn(typeof(SparkDataModule), typeof(SparkMultiTenancyAbstractionsModule), typeof(SparkSecurityModule))]
+[DependsOn(
+    typeof(SparkDataModule),
+    typeof(SparkMultiTenancyAbstractionsModule),
+    typeof(SparkSecurityModule),
+    typeof(SparkUowModule))]
 public sealed class SparkQuickSqlModule : SparkModule
 {
     /// <inheritdoc />
     public override void ConfigureServices(SparkModuleContext context)
     {
         context.Services.AddOptions<SparkQuickSqlOptions>();
+        context.Services.TryAddScoped<ISparkUnitOfWorkManager, SparkQuickSqlUnitOfWorkManager>();
         context.Services.TryAddSingleton<ITenantConnectionStringResolver>(static services =>
             new ConfigurationTenantConnectionStringResolver(
                 services.GetRequiredService<IOptions<SparkQuickSqlOptions>>(),

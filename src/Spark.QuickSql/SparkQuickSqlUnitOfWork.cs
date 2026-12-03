@@ -1,0 +1,222 @@
+using System.Runtime.ExceptionServices;
+using System.Threading;
+using QuickSql;
+using QuickSql.Transactions;
+using Spark.Uow;
+
+namespace Spark.QuickSql;
+
+/// <summary>
+/// Scoped manager that pins one transaction to the scoped QuickSql ORM for the lifetime of a unit of work.
+/// </summary>
+/// <remarks>
+/// <c>BeginSessionTransaction</c> is deliberate: an application frame opens the unit of work, but the
+/// statements execute in deeper async frames where an ambient <see cref="AsyncLocal{T}"/> write would no
+/// longer be visible. Pinning to the scoped ORM makes every participating context join the same
+/// transaction, because QuickSql's <c>SaveChanges</c> resolves the transaction from that ORM.
+/// </remarks>
+internal sealed class SparkQuickSqlUnitOfWorkManager(QuickSqlOrm orm) : ISparkUnitOfWorkManager
+{
+    SparkQuickSqlUnitOfWork? _current;
+    bool _begun;
+
+    /// <inheritdoc />
+    public ISparkUnitOfWork? Current => _current;
+
+    /// <inheritdoc />
+    public ISparkUnitOfWork Begin(SparkUnitOfWorkOptions? options = null)
+    {
+        // One unit of work per scope, for the scope's whole lifetime. Reusing a scope would leave a
+        // completed QuickSql transaction in the caller's ambient AsyncLocal frame, which SaveChanges
+        // could join by mistake. A second transaction needs a fresh scope and flow.
+        if (_begun)
+        {
+            throw new InvalidOperationException(
+                "This scope has already hosted a unit of work. Create a new scope for an independent transaction.");
+        }
+
+        options ??= new SparkUnitOfWorkOptions();
+        _begun = true;
+
+        // Must run in the caller's synchronous frame: QuickSql installs the ambient slot there.
+        var transaction = options.IsTransactional
+            ? orm.BeginSessionTransaction(options.IsolationLevel)
+            : null;
+
+        _current = new SparkQuickSqlUnitOfWork(options, transaction, OnCompleted);
+        return _current;
+    }
+
+    void OnCompleted(SparkQuickSqlUnitOfWork unitOfWork)
+    {
+        if (ReferenceEquals(_current, unitOfWork))
+        {
+            _current = null;
+        }
+    }
+}
+
+/// <summary>Drives enlisted Spark contexts into one QuickSql transaction.</summary>
+internal sealed class SparkQuickSqlUnitOfWork(
+    SparkUnitOfWorkOptions options,
+    IQuickSqlTransaction? transaction,
+    Action<SparkQuickSqlUnitOfWork> onCompleted) : ISparkUnitOfWork
+{
+    readonly List<ISparkUnitOfWorkParticipant> _participants = [];
+
+    /// <inheritdoc />
+    public SparkUnitOfWorkOptions Options { get; } = options;
+
+    /// <inheritdoc />
+    public bool IsCommitted { get; private set; }
+
+    /// <inheritdoc />
+    public bool IsCompleted { get; private set; }
+
+    /// <inheritdoc />
+    public void Enlist(ISparkUnitOfWorkParticipant participant)
+    {
+        ArgumentNullException.ThrowIfNull(participant);
+        if (IsCompleted)
+        {
+            throw new InvalidOperationException("Cannot enlist a participant in a completed unit of work.");
+        }
+
+        foreach (var existing in _participants)
+        {
+            // A participant can be enlisted by several application services in one use case.
+            if (ReferenceEquals(existing, participant))
+            {
+                return;
+            }
+        }
+
+        _participants.Add(participant);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        ThrowIfCompleted();
+        foreach (var participant in _participants)
+        {
+            await participant.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <inheritdoc />
+    public async ValueTask CommitAsync(CancellationToken cancellationToken = default)
+    {
+        ThrowIfCompleted();
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            transaction?.Commit();
+            IsCommitted = true;
+        }
+        catch
+        {
+            // A failed save leaves earlier participants' trackers holding rows that were never committed.
+            // Clear them as part of rollback, but never let cleanup hide the original failure.
+            try
+            {
+                await RollbackCoreAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch
+            {
+            }
+
+            throw;
+        }
+        finally
+        {
+            Complete();
+        }
+    }
+
+    /// <inheritdoc />
+    public async ValueTask RollbackAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (IsCompleted)
+        {
+            return;
+        }
+
+        await RollbackCoreAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    async ValueTask RollbackCoreAsync(CancellationToken cancellationToken)
+    {
+        Exception? failure = null;
+        try
+        {
+            transaction?.Rollback();
+        }
+        catch (Exception exception)
+        {
+            failure = exception;
+        }
+        finally
+        {
+            Complete();
+        }
+
+        foreach (var participant in _participants)
+        {
+            await participant.RollbackAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (failure is not null)
+        {
+            ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+    }
+
+    /// <inheritdoc />
+    public async ValueTask DisposeAsync()
+    {
+        if (IsCompleted)
+        {
+            return;
+        }
+
+        // No Commit means rollback. CancellationToken.None because cleanup must still run when the work
+        // was cancelled; a cleanup failure must not replace an exception already in flight.
+        try
+        {
+            await RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch
+        {
+        }
+    }
+
+    void ThrowIfCompleted()
+    {
+        if (IsCompleted)
+        {
+            throw new InvalidOperationException("The unit of work is already committed or rolled back.");
+        }
+    }
+
+    void Complete()
+    {
+        if (IsCompleted)
+        {
+            return;
+        }
+
+        IsCompleted = true;
+        try
+        {
+            transaction?.Dispose();
+        }
+        finally
+        {
+            onCompleted(this);
+        }
+    }
+}

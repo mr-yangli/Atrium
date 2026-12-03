@@ -1,6 +1,6 @@
 # Spark 模块化单体框架架构设计
 
-> 状态：架构持续演进；当前已实现 `Spark.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Spark.AspNetCore` 统一 HTTP envelope/全局异常处理、编译期动态 API endpoint 生成及其验证管线、可选 endpoint JSON 载荷加解密、模块化 OpenAPI/Scalar 集成、当前用户抽象、多租户解析与隔离、缓存抽象，以及权限策略/资源授权与显式执行主体。其余能力仍待实现。
+> 状态：架构持续演进；当前已实现 `Spark.Core` 模块骨架、Options 启动校验、基础错误/结果契约、`Spark.AspNetCore` 统一 HTTP envelope/全局异常处理、编译期动态 API endpoint 生成及其验证管线、可选 endpoint JSON 载荷加解密、模块化 OpenAPI/Scalar 集成、当前用户抽象、多租户解析与隔离、缓存抽象、权限策略/资源授权与显式执行主体，以及 QuickSql 上的显式工作单元/事务边界。其余能力仍待实现。
 > 项目名称：Spark；框架模块、程序集和 NuGet 包统一使用 `Spark.*` 前缀。
 > 目标运行时：.NET 11，框架运行时项目以 `net11.0` 为基线。
 
@@ -635,6 +635,8 @@ HTTP 命令、后台 job 和消息消费分别建立独立 UoW scope：
 6. 成功提交后释放 scope、事务和 ChangeTracker。
 
 QuickSql `SaveChanges` 已自带事务策略，显式 UoW 与 ORM 内部事务的关系必须在实现阶段验证，避免重复嵌套事务或产生“半批提交”。不能依赖环境事务在所有 async 调用边界中自动传播；QuickSql 文档明确了 `AsyncLocal` 的父帧限制及 session-pinned 事务的用途。
+
+当前实现中，`Spark.Uow` 只提供 provider-neutral 契约；`Spark.QuickSql` 的 scoped manager 用 `BeginSessionTransaction()` 把事务钉在本 scope 的 ORM 上，`SaveChanges` 因此自动加入同一事务而不自行提交。应用服务显式 `Enlist` 所有参与模块 typed context，UoW 按登记顺序保存、统一提交；提交失败时回滚并清空各 context 的 ChangeTracker，未提交即释放则按回滚处理，原始异常优先于清理异常。一个 scope 生命周期内只允许一个 UoW：环境事务槽位属于调用方执行帧，异步帧内的清理无法回写该槽位，第二个事务必须新建 scope。非事务 UoW 仍提供统一保存入口，但各存储自行提交，回滚只能丢弃内存中的挂起状态。
 
 ### 9.2 领域事件与集成事件
 

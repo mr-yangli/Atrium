@@ -1,5 +1,6 @@
 using QuickSql;
 using QuickSql.Tracking;
+using Spark.Uow;
 
 namespace Spark.QuickSql;
 
@@ -17,7 +18,8 @@ namespace Spark.QuickSql;
 /// <see cref="QuickSqlOrm"/> with the rest of the request, so it must not be cached across scopes.
 /// </para>
 /// </remarks>
-public abstract class SparkDbContext(QuickSqlOrm orm, IServiceProvider services) : DbContext(orm)
+public abstract class SparkDbContext(QuickSqlOrm orm, IServiceProvider services)
+    : DbContext(orm), ISparkUnitOfWorkParticipant
 {
     /// <summary>
     /// Applies tenant and audit conventions to every pending entity, then saves.
@@ -62,4 +64,16 @@ public abstract class SparkDbContext(QuickSqlOrm orm, IServiceProvider services)
     /// <summary>Gets the scope services used to read the ambient tenant, user, and options.</summary>
     protected IServiceProvider ScopeServices { get; } = services
         ?? throw new ArgumentNullException(nameof(services));
+
+    // Explicit implementations keep the public SaveChangesAsync signature unchanged while letting a
+    // unit of work drive several contexts through the same conventions and transaction.
+    ValueTask ISparkUnitOfWorkParticipant.SaveChangesAsync(CancellationToken cancellationToken)
+        => new(SaveChangesAsync(cancellationToken));
+
+    ValueTask ISparkUnitOfWorkParticipant.RollbackAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ChangeTracker.Clear();
+        return ValueTask.CompletedTask;
+    }
 }

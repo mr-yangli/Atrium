@@ -8,6 +8,7 @@
     <ProjectReference Include="..\Spark.Data\Spark.Data.csproj" />
     <ProjectReference Include="..\Spark.Security\Spark.Security.csproj" />
     <ProjectReference Include="..\Spark.MultiTenancy.Abstractions\Spark.MultiTenancy.Abstractions.csproj" />
+    <ProjectReference Include="..\Spark.Uow\Spark.Uow.csproj" />
     <PackageReference Include="QuickSql.Core" Version="11.0.0" />
     <PackageReference Include="QuickId" Version="11.0.0" />
   </ItemGroup>
