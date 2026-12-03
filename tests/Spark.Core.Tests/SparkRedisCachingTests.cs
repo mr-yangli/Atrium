@@ -19,9 +19,11 @@ public sealed class SparkRedisCachingTests
 {
     const string Prefix = "spark:test:cache:";
 
-    [RedisFact]
+    [Fact]
     public async Task SetGetRoundtrip_DistinguishesCachedNullFromMiss()
     {
+        await RedisTarget.SkipUnlessAvailableAsync();
+
         var (redis, cache) = await CreateCacheAsync();
         await using var _ = redis;
 
@@ -36,9 +38,11 @@ public sealed class SparkRedisCachingTests
         Assert.Equal("Ada", (await cache.GetAsync<string>("user:44"))!.Value);
     }
 
-    [RedisFact]
+    [Fact]
     public async Task EntriesExpireOnTheServer()
     {
+        await RedisTarget.SkipUnlessAvailableAsync();
+
         var (redis, cache) = await CreateCacheAsync();
         await using var _ = redis;
 
@@ -49,9 +53,11 @@ public sealed class SparkRedisCachingTests
         Assert.Null(await cache.GetAsync<string>("short"));
     }
 
-    [RedisFact]
+    [Fact]
     public async Task GetOrAddStoresOnceAndSharesTheProducedValue()
     {
+        await RedisTarget.SkipUnlessAvailableAsync();
+
         var (redis, cache) = await CreateCacheAsync();
         await using var _ = redis;
         var calls = 0;
@@ -74,9 +80,11 @@ public sealed class SparkRedisCachingTests
                 TimeSpan.FromMinutes(1));
     }
 
-    [RedisFact]
+    [Fact]
     public async Task RemovalStaysInsideTheConfiguredPrefix()
     {
+        await RedisTarget.SkipUnlessAvailableAsync();
+
         var (redis, cache) = await CreateCacheAsync();
         await using var _ = redis;
         await cache.SetAsync("perm:tenant:1:user:7", "read", TimeSpan.FromMinutes(5));
@@ -95,9 +103,11 @@ public sealed class SparkRedisCachingTests
         await redis.DelAsync("other:team:key");
     }
 
-    [RedisFact]
+    [Fact]
     public async Task InvalidationReachesAnotherInstance()
     {
+        await RedisTarget.SkipUnlessAvailableAsync();
+
         // Two independent clients stand in for two application nodes sharing one Redis.
         var (firstRedis, firstCache) = await CreateCacheAsync();
         var (secondRedis, secondCache) = await CreateCacheAsync();
@@ -108,14 +118,14 @@ public sealed class SparkRedisCachingTests
         var secondPermission = new SparkPermissionCache(secondCache, MicrosoftOptions(TimeSpan.FromMinutes(5)));
         var granted = new HashSet<string>(StringComparer.Ordinal) { "Docs.Write" };
 
-        await firstPermission.SetAsync(tenantId: 1, userId: "user-7", granted, CancellationToken.None);
+        await firstPermission.SetAsync(tenantId: 1, userId: "user-7", granted, TestContext.Current.CancellationToken);
 
-        Assert.Equal(granted, await secondPermission.GetAsync(1, "user-7", CancellationToken.None));
+        Assert.Equal(granted, await secondPermission.GetAsync(1, "user-7", TestContext.Current.CancellationToken));
 
-        await secondPermission.InvalidateTenantAsync(1, CancellationToken.None);
+        await secondPermission.InvalidateTenantAsync(1, TestContext.Current.CancellationToken);
 
         // The node that cached the decision must not keep serving it after another node revoked it.
-        Assert.Null(await firstPermission.GetAsync(1, "user-7", CancellationToken.None));
+        Assert.Null(await firstPermission.GetAsync(1, "user-7", TestContext.Current.CancellationToken));
     }
 
     static Microsoft.Extensions.Options.IOptions<SparkAuthorizationOptions> MicrosoftOptions(TimeSpan ttl)
@@ -123,7 +133,7 @@ public sealed class SparkRedisCachingTests
 
     static async Task<(IRedisClient Redis, ISparkCache Cache)> CreateCacheAsync()
     {
-        var redis = QuickRedisClient.Standalone(RedisFactAttribute.ConnectionString);
+        var redis = RedisTarget.Connect();
         var options = new SparkRedisCachingOptions { KeyPrefix = Prefix, ScanPageSize = 50 };
         var cache = new QuickRedisSparkCache(redis, new OptionsWrapper<SparkRedisCachingOptions>(options));
 

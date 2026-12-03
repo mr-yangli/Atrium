@@ -121,7 +121,7 @@ public sealed class SparkAspNetCoreTests
         var handled = await handler.TryHandleAsync(
             context,
             new InvalidOperationException("private database detail"),
-            CancellationToken.None);
+            TestContext.Current.CancellationToken);
 
         Assert.True(handled);
         Assert.Equal(StatusCodes.Status500InternalServerError, context.Response.StatusCode);
@@ -147,7 +147,7 @@ public sealed class SparkAspNetCoreTests
         var handled = await handler.TryHandleAsync(
             context,
             new SparkForbiddenException("Authz.ResourceDenied", "Not allowed.", "Orders.Refund"),
-            CancellationToken.None);
+            TestContext.Current.CancellationToken);
 
         Assert.True(handled);
         Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);

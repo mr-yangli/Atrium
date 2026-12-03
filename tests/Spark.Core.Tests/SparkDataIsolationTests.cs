@@ -569,7 +569,7 @@ public sealed class SparkDataIsolationTests : IDisposable
     }
 
     static async Task<TenantInfo> RequireTenantAsync(ServiceProvider provider, long tenantId)
-        => await provider.GetRequiredService<ITenantStore>().FindByIdAsync(tenantId, CancellationToken.None)
+        => await provider.GetRequiredService<ITenantStore>().FindByIdAsync(tenantId, TestContext.Current.CancellationToken)
             ?? throw new InvalidOperationException($"Tenant {tenantId} is not registered.");
 
     static async Task<string[]> ReadColumnAsync(string databasePath, string sql)

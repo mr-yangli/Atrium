@@ -224,7 +224,7 @@ public sealed class SparkUowTests : IDisposable
 
             Assert.Throws<InvalidOperationException>(() => unitOfWork.Enlist(second));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                unitOfWork.SaveChangesAsync(CancellationToken.None).AsTask());
+                unitOfWork.SaveChangesAsync(TestContext.Current.CancellationToken).AsTask());
         }
     }
 

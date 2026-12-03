@@ -13,6 +13,7 @@
 - [x] 实现显式强类型对象映射契约、scoped DI 注册及重复映射检测。
 - [x] 新增 `Spark.ObjectMapping.Mapperly`，生成 Mapperly 实现及 `AddSparkObjectMappers()` 编译期注册扩展。
 - [x] 启用 `runtime-async=on` 默认编译特性。
+- [x] 测试册升级到 xUnit v3 + Microsoft.Testing.Platform（`global.json` 的 `test.runner` 开关、真靶缺失时报 skip、运行口径见 [testing.md](./testing.md)）。
 
 ## Phase 2 — HTTP API、映射、验证与 Scalar
 

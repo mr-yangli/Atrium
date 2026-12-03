@@ -209,7 +209,7 @@ public sealed class SparkTenantResolutionTests
             resolutionContext: resolutionContext,
             contributors: [new StubContributor(TenantResolveOutcome.Resolved(Acme, TenantResolveSource.Domain))]);
 
-        var resolution = await resolver.ResolveAsync(CancellationToken.None);
+        var resolution = await resolver.ResolveAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(resolution, resolutionContext.Resolution);
     }
@@ -233,10 +233,10 @@ public sealed class SparkTenantResolutionTests
         options.Tenants.Add(new TenantDefinition { Id = 2, Key = "globex", Name = "Globex", IsEnabled = false });
         var store = new ConfigurationTenantStore(new OptionsWrapper<SparkMultiTenancyOptions>(options));
 
-        Assert.Equal(1, (await store.FindByIdAsync(1, CancellationToken.None))!.Id);
-        Assert.Null(await store.FindByIdAsync(2, CancellationToken.None));
-        Assert.Equal("acme", (await store.FindByKeyAsync("ACME", CancellationToken.None))!.Key);
-        Assert.Single(await store.GetListAsync(CancellationToken.None));
+        Assert.Equal(1, (await store.FindByIdAsync(1, TestContext.Current.CancellationToken))!.Id);
+        Assert.Null(await store.FindByIdAsync(2, TestContext.Current.CancellationToken));
+        Assert.Equal("acme", (await store.FindByKeyAsync("ACME", TestContext.Current.CancellationToken))!.Key);
+        Assert.Single(await store.GetListAsync(TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -283,10 +283,10 @@ public sealed class SparkTenantResolutionTests
     {
         var store = CreateStore();
 
-        Assert.Equal(Acme, await TenantCandidateResolver.ResolveAsync(store, " acme ", CancellationToken.None));
-        Assert.Equal(Globex, await TenantCandidateResolver.ResolveAsync(store, "2", CancellationToken.None));
-        Assert.Null(await TenantCandidateResolver.ResolveAsync(store, " ", CancellationToken.None));
-        Assert.Null(await TenantCandidateResolver.ResolveAsync(store, "ghost", CancellationToken.None));
+        Assert.Equal(Acme, await TenantCandidateResolver.ResolveAsync(store, " acme ", TestContext.Current.CancellationToken));
+        Assert.Equal(Globex, await TenantCandidateResolver.ResolveAsync(store, "2", TestContext.Current.CancellationToken));
+        Assert.Null(await TenantCandidateResolver.ResolveAsync(store, " ", TestContext.Current.CancellationToken));
+        Assert.Null(await TenantCandidateResolver.ResolveAsync(store, "ghost", TestContext.Current.CancellationToken));
     }
 
     static SparkTenantResolver CreateResolver(
@@ -322,7 +322,7 @@ public sealed class SparkTenantResolutionTests
         Action<SparkMultiTenancyOptions>? configure = null,
         ITenantResolveContributor[]? contributors = null)
         => CreateResolver(currentUser, validator, configure, contributors: contributors)
-            .ResolveAsync(CancellationToken.None)
+            .ResolveAsync(TestContext.Current.CancellationToken)
             .AsTask();
 
     sealed class StubContributor(TenantResolveOutcome outcome) : ITenantResolveContributor

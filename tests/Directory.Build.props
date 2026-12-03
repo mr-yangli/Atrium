@@ -1,0 +1,17 @@
+<Project>
+  <Import Project="..\Directory.Build.props" />
+  <PropertyGroup>
+    <!--
+      Test books are not shipped and are not AOT targets, and xUnit v3's xUnit1051 wants a cancellation
+      token handed to every API that accepts one — including BCL calls such as HttpClient.GetAsync. Passing
+      TestContext's token everywhere would bury assertions in noise, so the rule is off for tests, matching
+      the QuickRedis and QuickSql test books.
+    -->
+    <IsAotCompatible>false</IsAotCompatible>
+    <EnableTrimAnalyzer>false</EnableTrimAnalyzer>
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
+    <EnableAotAnalyzer>false</EnableAotAnalyzer>
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);xUnit1051;CS1591</NoWarn>
+  </PropertyGroup>
+</Project>

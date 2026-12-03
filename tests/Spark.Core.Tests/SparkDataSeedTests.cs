@@ -29,8 +29,8 @@ public sealed class SparkDataSeedTests : IDisposable
         var oneTime = new CountingContributor("fix-2026-12", "v1");
         var runner = new DataSeedRunner(versions);
 
-        var first = await runner.RunAsync([baseline, oneTime], Context(), CancellationToken.None);
-        var second = await runner.RunAsync([baseline, oneTime], Context(), CancellationToken.None);
+        var first = await runner.RunAsync([baseline, oneTime], Context(), TestContext.Current.CancellationToken);
+        var second = await runner.RunAsync([baseline, oneTime], Context(), TestContext.Current.CancellationToken);
 
         Assert.Equal(2, first);
         Assert.Equal(1, second);
@@ -52,11 +52,11 @@ public sealed class SparkDataSeedTests : IDisposable
         };
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            runner.RunAsync(contributors, Context(), CancellationToken.None).AsTask());
+            runner.RunAsync(contributors, Context(), TestContext.Current.CancellationToken).AsTask());
         Assert.Contains("more than once", exception.Message, StringComparison.Ordinal);
 
         await Assert.ThrowsAsync<ArgumentException>(() =>
-            runner.RunAsync([new CountingContributor(" ")], Context(), CancellationToken.None).AsTask());
+            runner.RunAsync([new CountingContributor(" ")], Context(), TestContext.Current.CancellationToken).AsTask());
     }
 
     [Fact]
@@ -67,7 +67,7 @@ public sealed class SparkDataSeedTests : IDisposable
         var runner = new DataSeedRunner(versions);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            runner.RunAsync([failing], Context(), CancellationToken.None).AsTask());
+            runner.RunAsync([failing], Context(), TestContext.Current.CancellationToken).AsTask());
 
         Assert.Empty(versions.Recorded);
         Assert.Equal(1, failing.Attempts);
@@ -84,8 +84,8 @@ public sealed class SparkDataSeedTests : IDisposable
         {
             var runner = scope.ServiceProvider.GetRequiredService<DataSeedRunner>();
             var contributors = scope.ServiceProvider.GetServices<IDataSeedContributor>().ToArray();
-            first = await runner.RunAsync(contributors, Context(scope.ServiceProvider), CancellationToken.None);
-            second = await runner.RunAsync(contributors, Context(scope.ServiceProvider), CancellationToken.None);
+            first = await runner.RunAsync(contributors, Context(scope.ServiceProvider), TestContext.Current.CancellationToken);
+            second = await runner.RunAsync(contributors, Context(scope.ServiceProvider), TestContext.Current.CancellationToken);
         }
 
         Assert.Equal(2, first);

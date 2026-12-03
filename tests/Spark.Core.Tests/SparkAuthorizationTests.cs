@@ -64,7 +64,7 @@ public sealed class SparkAuthorizationTests
             Assert.Equal(calls, store.Calls);
 
             await scope.ServiceProvider.GetRequiredService<ISparkPermissionCache>()
-                .InvalidateUserAsync("user-1", CancellationToken.None);
+                .InvalidateUserAsync("user-1", TestContext.Current.CancellationToken);
             Assert.True(await checker.IsGrantedAsync(Manage));
             Assert.True(store.Calls > calls);
         }

@@ -507,7 +507,7 @@ public sealed class SparkJwtPipelineTests : IDisposable
     }
 
     async Task<TenantInfo> RequireTenantAsync(string key)
-        => await _application.Services.GetRequiredService<ITenantStore>().FindByKeyAsync(key, CancellationToken.None)
+        => await _application.Services.GetRequiredService<ITenantStore>().FindByKeyAsync(key, TestContext.Current.CancellationToken)
             ?? throw new InvalidOperationException($"{key} is missing from the fixture.");
 
     WebApplication StartApplicationAsync()

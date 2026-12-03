@@ -294,14 +294,14 @@ public sealed class SparkIdentityTests : IDisposable
         var user = (await scope.User.CreateAsync("ada", "Password1234")).Value;
         var validator = scope.Services.GetRequiredService<ITenantMemberValidator>();
 
-        Assert.True(await validator.IsMemberAsync(user.Id.ToString(), 1, CancellationToken.None));
-        Assert.False(await validator.IsMemberAsync(user.Id.ToString(), 2, CancellationToken.None));
-        Assert.False(await validator.IsMemberAsync(null, 1, CancellationToken.None));
-        Assert.False(await validator.IsMemberAsync("not-a-number", 1, CancellationToken.None));
-        Assert.False(await validator.IsMemberAsync(user.Id.ToString(), 999, CancellationToken.None));
+        Assert.True(await validator.IsMemberAsync(user.Id.ToString(), 1, TestContext.Current.CancellationToken));
+        Assert.False(await validator.IsMemberAsync(user.Id.ToString(), 2, TestContext.Current.CancellationToken));
+        Assert.False(await validator.IsMemberAsync(null, 1, TestContext.Current.CancellationToken));
+        Assert.False(await validator.IsMemberAsync("not-a-number", 1, TestContext.Current.CancellationToken));
+        Assert.False(await validator.IsMemberAsync(user.Id.ToString(), 999, TestContext.Current.CancellationToken));
 
         await scope.User.SetEnabledAsync(user.Id, isEnabled: false);
-        Assert.False(await validator.IsMemberAsync(user.Id.ToString(), 1, CancellationToken.None));
+        Assert.False(await validator.IsMemberAsync(user.Id.ToString(), 1, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -348,12 +348,12 @@ public sealed class SparkIdentityTests : IDisposable
         var first = await scope.Tokens.IssueAsync(user.Id);
         var second = await scope.Tokens.IssueAsync(user.Id);
 
-        Assert.True((await scope.Tokens.RevokeAsync(first.Value.Token, "sign-out", CancellationToken.None)).IsSuccess);
+        Assert.True((await scope.Tokens.RevokeAsync(first.Value.Token, "sign-out", TestContext.Current.CancellationToken)).IsSuccess);
         Assert.Equal("Identity.RefreshTokenRevoked", (await scope.Tokens.RedeemAsync(first.Value.Token)).Error.Code);
 
-        Assert.True((await scope.Tokens.RevokeAllAsync(user.Id, "admin", CancellationToken.None)).IsSuccess);
+        Assert.True((await scope.Tokens.RevokeAllAsync(user.Id, "admin", TestContext.Current.CancellationToken)).IsSuccess);
         Assert.Equal("Identity.RefreshTokenRevoked", (await scope.Tokens.RedeemAsync(second.Value.Token)).Error.Code);
-        Assert.True((await scope.Tokens.RevokeAsync("never-issued", "sign-out", CancellationToken.None)).IsSuccess);
+        Assert.True((await scope.Tokens.RevokeAsync("never-issued", "sign-out", TestContext.Current.CancellationToken)).IsSuccess);
     }
 
     [Fact]

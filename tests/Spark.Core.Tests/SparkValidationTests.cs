@@ -139,7 +139,7 @@ public sealed class SparkValidationTests
         var handled = await handler.TryHandleAsync(
             context,
             exception,
-            CancellationToken.None);
+            TestContext.Current.CancellationToken);
 
         Assert.True(handled);
         Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
