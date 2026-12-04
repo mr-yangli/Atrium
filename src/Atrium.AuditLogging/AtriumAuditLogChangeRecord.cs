@@ -10,6 +10,7 @@ namespace Atrium.AuditLogging;
 [Index(nameof(AuditLogId))]
 public sealed class AtriumAuditLogChangeRecord : ITenantEntity
 {
+    /// <summary>QuickId assigned identifier. Monotonic within a writer, which is what makes property order recoverable.</summary>
     [Key]
     [QuickColumn(IsIdentity = TriState.No)]
     public long Id { get; set; }
@@ -17,12 +18,15 @@ public sealed class AtriumAuditLogChangeRecord : ITenantEntity
     /// <inheritdoc />
     public long? TenantId { get; set; }
 
+    /// <summary>Root row this change belongs to.</summary>
     public long AuditLogId { get; set; }
 
+    /// <summary>Full CLR type name of the changed entity.</summary>
     [Required]
     [StringLength(128)]
     public string EntityType { get; set; } = string.Empty;
 
+    /// <summary>Primary key rendered for display; the only content a row that was inserted or deleted carries.</summary>
     [StringLength(128)]
     public string? EntityKey { get; set; }
 
@@ -31,6 +35,7 @@ public sealed class AtriumAuditLogChangeRecord : ITenantEntity
     [StringLength(16)]
     public string ChangeType { get; set; } = string.Empty;
 
+    /// <summary>Changed member, or null when the change is described by <see cref="EntityKey"/> alone.</summary>
     [StringLength(128)]
     public string? PropertyName { get; set; }
 

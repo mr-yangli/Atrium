@@ -28,17 +28,21 @@ public sealed class AtriumUser : IFullAudited, ITenantEntity
     [StringLength(32)]
     public string OwnerKey { get; set; } = string.Empty;
 
+    /// <summary>Login name as typed, unique with <see cref="OwnerKey"/>.</summary>
     [Required]
     [StringLength(64)]
     public string UserName { get; set; } = string.Empty;
 
+    /// <summary>Uppercased form used for lookups, so case folding rules of the database cannot decide whether two names collide.</summary>
     [Required]
     [StringLength(64)]
     public string NormalizedUserName { get; set; } = string.Empty;
 
+    /// <summary>Contact address. Not unique: shared mailboxes are normal in operations teams, and login uses <see cref="UserName"/>.</summary>
     [StringLength(256)]
     public string? Email { get; set; }
 
+    /// <summary>Label shown in lists and audit rows. Free text, never used for identity.</summary>
     [StringLength(256)]
     public string? DisplayName { get; set; }
 
@@ -63,28 +67,38 @@ public sealed class AtriumUser : IFullAudited, ITenantEntity
     /// <summary>Disabled accounts cannot authenticate even with a correct password.</summary>
     public bool IsEnabled { get; set; } = true;
 
+    /// <summary>Failed credential attempts since the last success. A read-modify-write counter, so concurrent
+    /// failures on one account need the row's concurrency token to arbitrate them.</summary>
     public int AccessFailedCount { get; set; }
 
     /// <summary>UTC time until which failed attempts have locked the account, if any.</summary>
     public DateTime? LockoutEnd { get; set; }
 
+    /// <summary>UTC instant of the most recent successful authentication, if any.</summary>
     public DateTime? LastLoginAt { get; set; }
 
+    /// <summary>Operator note about the account. Free text; treat it as visible to administrators, not private.</summary>
     [StringLength(256)]
     public string? Note { get; set; }
 
+    /// <inheritdoc />
     public DateTime CreationTime { get; set; }
 
+    /// <inheritdoc />
     [StringLength(64)]
     public string? CreatorId { get; set; }
 
+    /// <inheritdoc />
     public DateTime? ModificationTime { get; set; }
 
+    /// <inheritdoc />
     [StringLength(64)]
     public string? ModifierId { get; set; }
 
+    /// <inheritdoc />
     public bool IsDeleted { get; set; }
 
+    /// <inheritdoc />
     public DateTime? DeletedAt { get; set; }
 
     /// <summary>Gets whether a lockout is currently in effect at the given UTC instant.</summary>

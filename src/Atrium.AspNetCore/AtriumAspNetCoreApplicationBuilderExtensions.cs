@@ -5,8 +5,10 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Atrium.AspNetCore;
 
+/// <summary>Pipeline registration for the HTTP layer.</summary>
 public static class AtriumAspNetCoreApplicationBuilderExtensions
 {
+    /// <summary>Adds the envelope-producing exception handler.</summary>
     public static IApplicationBuilder UseAtriumExceptionHandler(this IApplicationBuilder application)
     {
         ArgumentNullException.ThrowIfNull(application);

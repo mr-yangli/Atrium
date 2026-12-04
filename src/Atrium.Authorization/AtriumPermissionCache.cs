@@ -16,6 +16,7 @@ public sealed class AtriumPermissionCache(
     const string Epoch = "epoch";
     const string EpochField = "v";
 
+    /// <inheritdoc />
     public async ValueTask<long> GetEpochAsync(long? tenantId, CancellationToken cancellationToken)
     {
         // A hash field rather than a plain counter: the cache contract stores typed values as an envelope,
@@ -25,6 +26,7 @@ public sealed class AtriumPermissionCache(
         return long.TryParse(stored, NumberStyles.Integer, CultureInfo.InvariantCulture, out var epoch) ? epoch : 0L;
     }
 
+    /// <inheritdoc />
     public async ValueTask<HashSet<string>?> GetAsync(
         long? tenantId,
         string? userId,
@@ -37,6 +39,7 @@ public sealed class AtriumPermissionCache(
         return entry?.Value;
     }
 
+    /// <inheritdoc />
     public ValueTask SetAsync(
         long? tenantId,
         string? userId,
@@ -52,6 +55,7 @@ public sealed class AtriumPermissionCache(
             cancellationToken);
     }
 
+    /// <inheritdoc />
     public async ValueTask InvalidateUserAsync(string userId, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(userId);
@@ -64,6 +68,7 @@ public sealed class AtriumPermissionCache(
             cancellationToken).ConfigureAwait(false);
     }
 
+    /// <inheritdoc />
     public async ValueTask InvalidateTenantAsync(long? tenantId, CancellationToken cancellationToken)
     {
         await BumpAsync(tenantId, cancellationToken).ConfigureAwait(false);
@@ -72,6 +77,7 @@ public sealed class AtriumPermissionCache(
             cancellationToken).ConfigureAwait(false);
     }
 
+    /// <inheritdoc />
     public ValueTask InvalidateAllAsync(CancellationToken cancellationToken) => cache.ClearAsync(cancellationToken);
 
     async ValueTask BumpAsync(long? tenantId, CancellationToken cancellationToken)

@@ -14,4 +14,12 @@
     <PackageReference Include="QuickId" Version="11.0.0" />
     <PackageReference Include="QuickSql.Generators" Version="11.0.0" />
   </ItemGroup>
+
+  <!-- QuickSql.Generators emits a public metadata holder with no doc comments, and generator output is not a
+       Compile item, so a per-file exemption cannot reach it. Scoped to this project and to CS1591 only: other
+       documentation diagnostics still apply here, and this block disappears once the generator writes its own
+       "#pragma warning disable CS1591" header (which Atrium.Generators does). -->
+  <PropertyGroup>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
 </Project>

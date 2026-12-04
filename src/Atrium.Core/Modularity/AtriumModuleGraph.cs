@@ -1,5 +1,6 @@
 namespace Atrium.Modularity;
 
+/// <summary>A validated, dependency-ordered module list.</summary>
 public sealed class AtriumModuleGraph
 {
     AtriumModuleGraph(Type startupModuleType, IReadOnlyList<Type> moduleTypes)
@@ -8,14 +9,18 @@ public sealed class AtriumModuleGraph
         ModuleTypes = moduleTypes;
     }
 
+    /// <summary>Root module type.</summary>
     public Type StartupModuleType { get; }
 
+    /// <summary>Modules in initialization order: dependencies before dependents.</summary>
     public IReadOnlyList<Type> ModuleTypes { get; }
 
+/// <summary>Builds the graph for a compile-time root module. See the <c>Create(Type)</c> overload for the rules it enforces.</summary>
     public static AtriumModuleGraph Create<TStartupModule>()
         where TStartupModule : AtriumModule
         => Create(typeof(TStartupModule));
 
+    /// <summary>Walks <see cref="DependsOnAttribute"/> from the root module, ordering dependencies first and refusing cycles and invalid module types up front. A cycle is a composition bug, so it is reported with the path that closed it rather than producing nondeterministic registration order.</summary>
     public static AtriumModuleGraph Create(Type startupModuleType)
     {
         ArgumentNullException.ThrowIfNull(startupModuleType);

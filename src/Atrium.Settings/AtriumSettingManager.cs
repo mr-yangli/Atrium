@@ -88,21 +88,58 @@ public sealed class AtriumSettingManager(
         bool includeSensitive = false,
         CancellationToken cancellationToken = default)
     {
-        var result = new List<AtriumSettingValue>();
-        foreach (var definition in definitions.GetAll())
+        var declarations = definitions.GetAll();
+        if (declarations.Count == 0)
+        {
+            return [];
+        }
+
+        // One read for every override that can apply to this scope pair, then resolve in memory. The
+        // per-name cache is deliberately bypassed: this is a management read, and asking the cache 100
+        // questions to answer one screen would cost more than the single query it avoids.
+        var subject = currentUser.IsAuthenticated ? currentUser.Id : null;
+        var rows = await store.GetAllAsync(currentTenant.Id, subject, cancellationToken).ConfigureAwait(false);
+
+        var host = new Dictionary<string, string>(StringComparer.Ordinal);
+        var tenant = new Dictionary<string, string>(StringComparer.Ordinal);
+        var user = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var row in rows)
+        {
+            if (row.UserId is not null)
+            {
+                user[row.Name] = row.Value;
+            }
+            else if (row.TenantId is not null)
+            {
+                tenant[row.Name] = row.Value;
+            }
+            else
+            {
+                host[row.Name] = row.Value;
+            }
+        }
+
+        var prefix = options.Value.ConfigurationPrefix;
+        var result = new List<AtriumSettingValue>(declarations.Count);
+        foreach (var definition in declarations)
         {
             if (definition.IsSensitive && !includeSensitive)
             {
                 continue;
             }
 
-            var value = await GetAsync(definition.Name, cancellationToken).ConfigureAwait(false);
-            if (value is null)
-            {
-                continue;
-            }
+            var value = (definition.Scope == AtriumSettingScope.User && subject is not null
+                    ? user.GetValueOrDefault(definition.Name)
+                    : null)
+                ?? (currentTenant.IsAvailable ? tenant.GetValueOrDefault(definition.Name) : null)
+                ?? host.GetValueOrDefault(definition.Name)
+                ?? configuration[$"{prefix}:{definition.Name}"]
+                ?? definition.DefaultValue;
 
-            result.Add(new AtriumSettingValue(definition.Name, value, currentTenant.Id, SubjectId(definition)));
+            if (value is not null)
+            {
+                result.Add(new AtriumSettingValue(definition.Name, value, currentTenant.Id, subject));
+            }
         }
 
         return result;

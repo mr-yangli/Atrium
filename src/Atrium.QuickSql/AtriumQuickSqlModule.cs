@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Atrium.Data;
 using Atrium.Modularity;
@@ -46,8 +47,20 @@ public sealed class AtriumQuickSqlModule : AtriumModule
             .ValidateOnStart();
 
         // One identifier generator per process, shared by every module that assigns entity keys.
-        context.Services.TryAddSingleton<global::Atrium.Id.IAtriumIdGenerator>(static provider => new QuickIdGenerator(
-            provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<AtriumQuickSqlOptions>>().Value.WorkerId));
+        context.Services.TryAddSingleton<global::Atrium.Id.IAtriumIdGenerator>(static provider =>
+        {
+            var settings = provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<AtriumQuickSqlOptions>>().Value;
+            var workerId = settings.ResolveWorkerId();
+            if (settings.WorkerId is null)
+            {
+                // The derived value is written once at startup: a duplicate-key incident is far easier to
+                // read in the log than to reconstruct afterwards from process ids.
+                provider.GetService<Microsoft.Extensions.Logging.ILogger<AtriumQuickSqlModule>>()
+                    ?.LogInformation("Atrium Snowflake worker identifier derived as {WorkerId}; pin AtriumQuickSqlOptions.WorkerId for a stable identity across restarts.", workerId);
+            }
+
+            return new QuickIdGenerator(workerId);
+        });
         // Logging is resolved optionally: a host without a pipeline still learns about post-commit
         // failures because the unit of work rethrows them to the caller.
         context.Services.TryAddScoped<IAtriumUnitOfWorkManager>(static provider => new AtriumQuickSqlUnitOfWorkManager(

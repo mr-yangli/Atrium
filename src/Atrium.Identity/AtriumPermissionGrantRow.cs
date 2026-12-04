@@ -10,6 +10,7 @@ namespace Atrium.Identity;
 [Index(nameof(OwnerKey), nameof(ProviderName), nameof(ResourceId), nameof(PermissionName), IsUnique = true)]
 public sealed class AtriumPermissionGrantRow : ICreationAudited, ITenantEntity
 {
+    /// <summary>QuickId assigned identifier.</summary>
     [Key]
     [QuickColumn(IsIdentity = TriState.No)]
     public long Id { get; set; }
@@ -17,6 +18,7 @@ public sealed class AtriumPermissionGrantRow : ICreationAudited, ITenantEntity
     /// <inheritdoc />
     public long? TenantId { get; set; }
 
+    /// <summary>Uniqueness scope: <c>t:{TenantId}</c> or <c>host</c>.</summary>
     [Required]
     [StringLength(32)]
     public string OwnerKey { get; set; } = string.Empty;
@@ -31,6 +33,7 @@ public sealed class AtriumPermissionGrantRow : ICreationAudited, ITenantEntity
     [StringLength(64)]
     public string ResourceId { get; set; } = string.Empty;
 
+    /// <summary>Declared permission this row decides, or a prefix when the grant covers a subtree.</summary>
     [Required]
     [StringLength(128)]
     public string PermissionName { get; set; } = string.Empty;
@@ -38,8 +41,10 @@ public sealed class AtriumPermissionGrantRow : ICreationAudited, ITenantEntity
     /// <summary>A false value is an explicit denial that outranks grants from other providers.</summary>
     public bool IsGranted { get; set; } = true;
 
+    /// <inheritdoc />
     public DateTime CreationTime { get; set; }
 
+    /// <inheritdoc />
     [StringLength(64)]
     public string? CreatorId { get; set; }
 }

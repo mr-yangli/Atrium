@@ -9,6 +9,7 @@ public sealed class ConfigurationTenantConnectionStringResolver : ITenantConnect
     readonly AtriumQuickSqlOptions _options;
     readonly IConfiguration? _configuration;
 
+    /// <summary>Creates a resolver from the configured tenant connection strings.</summary>
     public ConfigurationTenantConnectionStringResolver(
         IOptions<AtriumQuickSqlOptions> options,
         IConfiguration? configuration = null)
@@ -18,6 +19,7 @@ public sealed class ConfigurationTenantConnectionStringResolver : ITenantConnect
         _configuration = configuration;
     }
 
+    /// <summary>Returns the connection string registered for the tenant's <c>ConnectionStringName</c>, failing when a dedicated-database tenant has none rather than falling back to the shared database.</summary>
     public string Resolve(MultiTenancy.TenantInfo tenant)
     {
         ArgumentNullException.ThrowIfNull(tenant);

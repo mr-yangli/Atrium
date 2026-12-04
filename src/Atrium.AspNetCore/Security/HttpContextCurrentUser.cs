@@ -24,10 +24,12 @@ public sealed class HttpContextCurrentUser : ICurrentUser
         _executionContext = executionContext ?? throw new ArgumentNullException(nameof(executionContext));
     }
 
+    /// <summary>Subject identifier from the name-identifier or <c>sub</c> claim, or null for an anonymous request.</summary>
     public string? Id
         => FindClaim(ClaimTypes.NameIdentifier)
             ?? FindClaim("sub");
 
+    /// <summary>Display name from the identity name or the <c>name</c>/<c>preferred_username</c> claim.</summary>
     public string? UserName
         => AuthenticatedIdentities()
             .Select(static identity => identity.Name)
@@ -35,8 +37,10 @@ public sealed class HttpContextCurrentUser : ICurrentUser
             ?? FindClaim(ClaimTypes.Name)
             ?? FindClaim("preferred_username");
 
+    /// <inheritdoc />
     public bool IsAuthenticated => AuthenticatedIdentities().Count > 0;
 
+    /// <summary>Claims of every authenticated identity; an anonymous request yields none.</summary>
     public IEnumerable<Claim> Claims
     {
         get
@@ -51,6 +55,7 @@ public sealed class HttpContextCurrentUser : ICurrentUser
         }
     }
 
+    /// <inheritdoc />
     public bool IsInRole(string role)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(role);
@@ -68,6 +73,7 @@ public sealed class HttpContextCurrentUser : ICurrentUser
         return false;
     }
 
+    /// <inheritdoc />
     public string? FindClaim(string claimType)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(claimType);
@@ -83,6 +89,7 @@ public sealed class HttpContextCurrentUser : ICurrentUser
         return null;
     }
 
+    /// <inheritdoc />
     public bool HasClaim(string claimType, string? value = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(claimType);

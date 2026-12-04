@@ -35,10 +35,33 @@ public sealed class AtriumQuickSqlOptions
     public Dictionary<string, string> TenantConnectionStrings { get; } = [];
 
     /// <summary>
-    /// Gets or sets the Snowflake worker identifier used for entity keys. Every active process needs its own,
-    /// because two generators sharing a worker identifier can produce the same key.
+    /// Snowflake worker identifier used for entity keys. Every active process needs its own, because two
+    /// generators sharing one identifier can mint the same key.
     /// </summary>
-    public int WorkerId { get; set; } = 1;
+    /// <remarks>
+    /// Left null, the value is derived from the machine name and process identifier rather than defaulting
+    /// to a constant: a shared default is the one configuration mistake that produces duplicate primary keys
+    /// only after two nodes are already writing. Production deployments should still pin it explicitly so a
+    /// restarted process keeps the identity its earlier rows were written under.
+    /// </remarks>
+    public int? WorkerId { get; set; }
+
+    /// <summary>The identifier actually used, deriving one when the host did not pin it.</summary>
+    public int ResolveWorkerId() => WorkerId ?? Derive();
+
+    static int Derive()
+    {
+        // FNV-1a over machine + pid: stable for a given process, and different across processes on one box
+        // and across boxes with equal process ids.
+        var text = $"{Environment.MachineName}|{Environment.ProcessId}";
+        var hash = 2166136261u;
+        foreach (var character in text)
+        {
+            hash = (hash ^ character) * 16777619u;
+        }
+
+        return (int)(hash % 1024);
+    }
 
     internal void Validate()
     {

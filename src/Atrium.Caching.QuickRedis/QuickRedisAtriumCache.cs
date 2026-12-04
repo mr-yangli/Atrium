@@ -33,6 +33,7 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
     readonly string _prefix;
     readonly int _scanPageSize;
 
+    /// <summary>Creates a cache over one client, validating the namespace and scan options up front.</summary>
     public QuickRedisAtriumCache(IRedisClient redis, IOptions<AtriumRedisCachingOptions> options)
     {
         ArgumentNullException.ThrowIfNull(redis);
@@ -44,6 +45,7 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
         _scanPageSize = options.Value.ScanPageSize;
     }
 
+    /// <inheritdoc />
     public async ValueTask<AtriumCacheEntry<T>?> GetAsync<T>(
         string key,
         CancellationToken cancellationToken = default)
@@ -56,6 +58,7 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
             : JsonSerializer.Deserialize<AtriumCacheEntry<T>>(text, JsonOptions);
     }
 
+    /// <inheritdoc />
     public ValueTask SetAsync<T>(
         string key,
         T? value,
@@ -67,6 +70,7 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
         return SetEntryAsync(key, new AtriumCacheEntry<T>(value), ttl, cancellationToken);
     }
 
+    /// <inheritdoc />
     public async ValueTask<AtriumCacheEntry<T>> GetOrAddAsync<T>(
         string key,
         Func<CancellationToken, ValueTask<T?>> factory,
@@ -95,18 +99,21 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
             cancellationToken).ConfigureAwait(false);
     }
 
+    /// <inheritdoc />
     public ValueTask RemoveAsync(string key, CancellationToken cancellationToken = default)
     {
         ThrowIfInvalidKey(key);
         return InvokeAsync(_redis.DelAsync(_prefix + key), cancellationToken);
     }
 
+    /// <inheritdoc />
     public ValueTask RemoveByPrefixAsync(string prefix, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
         return RemoveByPatternAsync(prefix + "*", cancellationToken);
     }
 
+    /// <inheritdoc />
     public async ValueTask RemoveByPatternAsync(string pattern, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pattern);
@@ -135,15 +142,18 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
     }
 
     // Patterns are prefixed inside RemoveByPatternAsync, so this clears this provider's namespace only.
+    /// <inheritdoc />
     public ValueTask ClearAsync(CancellationToken cancellationToken = default)
         => RemoveByPatternAsync("*", cancellationToken);
 
+    /// <inheritdoc />
     public ValueTask<bool> KeyExistsAsync(string key, CancellationToken cancellationToken = default)
     {
         ThrowIfInvalidKey(key);
         return _redis.ExistsAsync(_prefix + key, cancellationToken);
     }
 
+    /// <inheritdoc />
     public ValueTask<bool> ExpireAsync(string key, TimeSpan ttl, CancellationToken cancellationToken = default)
     {
         ThrowIfInvalidKey(key);
@@ -151,6 +161,7 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
         return _redis.ExpireAsync(_prefix + key, ttl, cancellationToken);
     }
 
+    /// <inheritdoc />
     public async ValueTask<TimeSpan?> TtlAsync(string key, CancellationToken cancellationToken = default)
     {
         ThrowIfInvalidKey(key);
@@ -163,6 +174,7 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
         };
     }
 
+    /// <inheritdoc />
     public ValueTask<long> IncrementAsync(
         string key,
         long delta = 1,
@@ -172,6 +184,7 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
         return _redis.IncrByAsync(_prefix + key, delta, cancellationToken);
     }
 
+    /// <inheritdoc />
     public async ValueTask HashSetAsync(
         string key,
         string field,
@@ -182,6 +195,7 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
         await _redis.HSetAsync(_prefix + key, field, value, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <inheritdoc />
     public ValueTask HashSetAsync(
         string key,
         IReadOnlyDictionary<string, string> fields,
@@ -192,6 +206,7 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
         return fields.Count == 0 ? ValueTask.CompletedTask : _redis.HMSetAsync(_prefix + key, fields, cancellationToken);
     }
 
+    /// <inheritdoc />
     public async ValueTask<string?> HashGetAsync(
         string key,
         string field,
@@ -202,6 +217,7 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
         return value.ToNullableString();
     }
 
+    /// <inheritdoc />
     public async ValueTask<IReadOnlyDictionary<string, string>> HashGetAllAsync(
         string key,
         CancellationToken cancellationToken = default)
@@ -217,6 +233,7 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
         return result;
     }
 
+    /// <inheritdoc />
     public ValueTask<long> HashDeleteAsync(
         string key,
         IReadOnlyList<string> fields,
@@ -227,6 +244,7 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
         return fields.Count == 0 ? ValueTask.FromResult(0L) : _redis.HDelAsync(_prefix + key, fields, cancellationToken);
     }
 
+    /// <inheritdoc />
     public ValueTask<bool> HashExistsAsync(
         string key,
         string field,
@@ -236,6 +254,7 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
         return _redis.HExistsAsync(_prefix + key, field, cancellationToken);
     }
 
+    /// <inheritdoc />
     public ValueTask<long> HashIncrementAsync(
         string key,
         string field,
@@ -246,6 +265,7 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
         return _redis.HIncrByAsync(_prefix + key, field, delta, cancellationToken);
     }
 
+    /// <inheritdoc />
     public ValueTask<long> SetAddAsync(
         string key,
         IReadOnlyList<string> members,
@@ -258,6 +278,7 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
             : _redis.SAddAsync(_prefix + key, [.. members]);
     }
 
+    /// <inheritdoc />
     public async ValueTask<IReadOnlyList<string>> SetMembersAsync(
         string key,
         CancellationToken cancellationToken = default)
@@ -266,6 +287,7 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
         return await TextsAsync(await _redis.SMembersAsync(_prefix + key, cancellationToken).ConfigureAwait(false));
     }
 
+    /// <inheritdoc />
     public ValueTask<long> SetRemoveAsync(
         string key,
         IReadOnlyList<string> members,
@@ -278,12 +300,14 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
             : _redis.SRemAsync(_prefix + key, [.. members]);
     }
 
+    /// <inheritdoc />
     public ValueTask<bool> SetContainsAsync(string key, string member, CancellationToken cancellationToken = default)
     {
         ThrowArguments(key, member);
         return _redis.SIsMemberAsync(_prefix + key, member, cancellationToken);
     }
 
+    /// <inheritdoc />
     public ValueTask<long> SortedSetAddAsync(
         string key,
         IReadOnlyDictionary<string, double> members,
@@ -305,6 +329,7 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
         return _redis.ZAddAsync(_prefix + key, pairs, cancellationToken);
     }
 
+    /// <inheritdoc />
     public async ValueTask<IReadOnlyList<string>> SortedSetRangeAsync(
         string key,
         long start,
@@ -317,6 +342,7 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
             .ConfigureAwait(false));
     }
 
+    /// <inheritdoc />
     public async ValueTask<double?> SortedSetScoreAsync(
         string key,
         string member,

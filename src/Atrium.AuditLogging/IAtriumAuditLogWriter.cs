@@ -34,6 +34,8 @@ public interface IAtriumAuditLogWriter : IAtriumUnitOfWorkParticipant
     /// </summary>
     /// <param name="result">One of the <see cref="AtriumAuditResult"/> values.</param>
     /// <param name="statusCode">Response status, which the pipeline only knows once it finished.</param>
+    /// <param name="failureMessage">Safe failure text, or null when the operation completed normally.</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
     ValueTask CompleteRequestAsync(
         string result,
         int? statusCode = null,

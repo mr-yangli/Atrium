@@ -17,6 +17,7 @@ public sealed class AtriumUserManager(
     TimeProvider clock,
     IAtriumPermissionCacheInvalidator cache) : IAtriumUserManager
 {
+    /// <inheritdoc />
     public async ValueTask<AtriumResult<AtriumUser>> CreateAsync(
         string userName,
         string password,
@@ -61,12 +62,15 @@ public sealed class AtriumUserManager(
         return saved ? AtriumResult<AtriumUser>.Success(user) : DuplicateName();
     }
 
+    /// <inheritdoc />
     public async ValueTask<AtriumUser?> FindByIdAsync(long id, CancellationToken cancellationToken = default)
         => await db.Users.Where(user => user.Id == id).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
 
+    /// <inheritdoc />
     public async ValueTask<AtriumUser?> FindByNameAsync(string userName, CancellationToken cancellationToken = default)
         => await FindNormalizedAsync(AtriumIdentityText.Normalize(RequireName(userName) ?? string.Empty), cancellationToken).ConfigureAwait(false);
 
+    /// <inheritdoc />
     public async ValueTask<IReadOnlyList<AtriumUser>> ListAsync(
         int take,
         CancellationToken cancellationToken = default)
@@ -80,6 +84,7 @@ public sealed class AtriumUserManager(
         return users;
     }
 
+    /// <inheritdoc />
     public async ValueTask<AtriumResult<AtriumUser>> ValidateCredentialsAsync(
         string userName,
         string password,
@@ -132,6 +137,7 @@ public sealed class AtriumUserManager(
         return AtriumResult<AtriumUser>.Success(user);
     }
 
+    /// <inheritdoc />
     public async ValueTask<AtriumResult> ChangePasswordAsync(
         long userId,
         string currentPassword,
@@ -181,6 +187,7 @@ public sealed class AtriumUserManager(
         return AtriumResult.Success();
     }
 
+    /// <inheritdoc />
     public async ValueTask<AtriumResult> SetEnabledAsync(
         long userId,
         bool isEnabled,
@@ -216,6 +223,7 @@ public sealed class AtriumUserManager(
         return AtriumResult.Success();
     }
 
+    /// <inheritdoc />
     public async ValueTask<AtriumResult> SetLockoutEndAsync(
         long userId,
         DateTime? lockoutEndUtc,
@@ -239,6 +247,7 @@ public sealed class AtriumUserManager(
         return AtriumResult.Success();
     }
 
+    /// <inheritdoc />
     public async ValueTask<AtriumResult<string>> RenewSecurityStampAsync(
         long userId,
         CancellationToken cancellationToken = default)
@@ -257,6 +266,7 @@ public sealed class AtriumUserManager(
         return AtriumResult<string>.Success(user.SecurityStamp);
     }
 
+    /// <inheritdoc />
     public async ValueTask<AtriumResult> DeleteAsync(long userId, CancellationToken cancellationToken = default)
     {
         var user = await db.Users.Where(candidate => candidate.Id == userId).FirstOrDefaultAsync(cancellationToken)

@@ -22,6 +22,7 @@ public sealed class TenantRequestValueResolveContributor(
     IOptions<AtriumMultiTenancyOptions> options,
     ITenantStore store) : ITenantResolveContributor
 {
+    /// <summary>Resolves a tenant from a header or query candidate, which the resolver only accepts for an authenticated member.</summary>
     public async ValueTask<TenantResolveOutcome> ResolveAsync(
         ITenantResolveContext context,
         CancellationToken cancellationToken)

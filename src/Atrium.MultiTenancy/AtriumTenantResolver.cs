@@ -31,6 +31,7 @@ public sealed class AtriumTenantResolver(
 {
     readonly ITenantResolveContributor[] _contributors = [.. contributors];
 
+    /// <inheritdoc />
     public async ValueTask<TenantResolution> ResolveAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

@@ -10,6 +10,7 @@ public sealed class AtriumAuthApplicationService(
     IAtriumAccessTokenIssuer tokens,
     IAtriumRefreshTokenService refreshTokens) : IAtriumAuthApplicationService
 {
+    /// <summary>Exchanges credentials for an access token and a refresh token.</summary>
     public async ValueTask<AtriumAuthTokenResponse> LoginAsync(
         AtriumLoginRequest request,
         CancellationToken cancellationToken)
@@ -28,6 +29,7 @@ public sealed class AtriumAuthApplicationService(
         return await IssueAsync(validated.Value, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Rotates a refresh token and issues a new access token.</summary>
     public async ValueTask<AtriumAuthTokenResponse> RefreshAsync(
         AtriumRefreshRequest request,
         CancellationToken cancellationToken)
@@ -47,6 +49,7 @@ public sealed class AtriumAuthApplicationService(
         return new AtriumAuthTokenResponse(access.Token, access.ExpiresAtUtc, redeemed.Value.Token);
     }
 
+    /// <summary>Revokes the presented refresh token and rotates the account's security stamp.</summary>
     public async ValueTask LogoutAsync(AtriumRefreshRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);

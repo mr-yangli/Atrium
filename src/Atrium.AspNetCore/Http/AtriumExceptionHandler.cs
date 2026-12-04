@@ -6,8 +6,10 @@ using Atrium.Validation;
 
 namespace Atrium.AspNetCore.Http;
 
+/// <summary>Creates the handler.</summary>
 public sealed class AtriumExceptionHandler(ILogger<AtriumExceptionHandler> logger) : IExceptionHandler
 {
+    /// <summary>Writes the response for <paramref name="exception"/>. Returning false lets the host's own handler run, which is what keeps developer exception pages working.</summary>
     public async ValueTask<bool> TryHandleAsync(
         HttpContext httpContext,
         Exception exception,

@@ -12,6 +12,7 @@ namespace Atrium.AuditLogging;
 [Index(nameof(AuditLogId))]
 public sealed class AtriumAuditLogErrorRecord : ITenantEntity
 {
+    /// <summary>QuickId assigned identifier.</summary>
     [Key]
     [QuickColumn(IsIdentity = TriState.No)]
     public long Id { get; set; }
@@ -19,11 +20,13 @@ public sealed class AtriumAuditLogErrorRecord : ITenantEntity
     /// <inheritdoc />
     public long? TenantId { get; set; }
 
+    /// <summary>Root row this error belongs to.</summary>
     public long AuditLogId { get; set; }
 
     /// <summary>Position within the operation, so ordering survives a query without a timestamp column.</summary>
     public int Ordinal { get; set; }
 
+    /// <summary>Full type name of the exception, recorded when the policy allows it.</summary>
     [StringLength(256)]
     public string? ExceptionType { get; set; }
 

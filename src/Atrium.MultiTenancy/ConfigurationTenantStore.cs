@@ -16,6 +16,7 @@ public sealed class ConfigurationTenantStore : ITenantStore
     readonly Dictionary<string, TenantInfo> _byKey;
     readonly TenantInfo[] _tenants;
 
+    /// <summary>Creates a store over the configured tenant list.</summary>
     public ConfigurationTenantStore(IOptions<AtriumMultiTenancyOptions> options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -41,6 +42,7 @@ public sealed class ConfigurationTenantStore : ITenantStore
         _tenants = [.. tenants];
     }
 
+    /// <inheritdoc />
     public ValueTask<TenantInfo?> FindByKeyAsync(string key, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -48,12 +50,14 @@ public sealed class ConfigurationTenantStore : ITenantStore
         return ValueTask.FromResult(_byKey.GetValueOrDefault(key));
     }
 
+    /// <inheritdoc />
     public ValueTask<TenantInfo?> FindByIdAsync(long id, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         return ValueTask.FromResult(_byId.GetValueOrDefault(id));
     }
 
+    /// <inheritdoc />
     public ValueTask<IReadOnlyList<TenantInfo>> GetListAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

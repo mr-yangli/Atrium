@@ -14,6 +14,7 @@ public sealed class AtriumRoleManager(
     ICurrentTenant currentTenant,
     IAtriumPermissionCacheInvalidator cache) : IAtriumRoleManager
 {
+    /// <inheritdoc />
     public async ValueTask<AtriumResult<AtriumRole>> CreateAsync(
         string name,
         bool isStatic = false,
@@ -47,13 +48,16 @@ public sealed class AtriumRoleManager(
         return AtriumResult<AtriumRole>.Success(role);
     }
 
+    /// <summary>Finds a role by name within the ambient tenant.</summary>
     public async ValueTask<AtriumRole?> FindByNameAsync(string name, CancellationToken cancellationToken = default)
         => await FindNormalizedAsync(AtriumIdentityText.Normalize(name), cancellationToken).ConfigureAwait(false);
 
+    /// <inheritdoc />
     public async ValueTask<IReadOnlyList<AtriumRole>> ListAsync(CancellationToken cancellationToken = default)
         => await db.Roles.OrderBy(static role => role.NormalizedName).ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
+    /// <inheritdoc />
     public async ValueTask<AtriumResult> DeleteAsync(long roleId, CancellationToken cancellationToken = default)
     {
         var role = await db.Roles.Where(candidate => candidate.Id == roleId).FirstOrDefaultAsync(cancellationToken)
@@ -92,6 +96,7 @@ public sealed class AtriumRoleManager(
         return AtriumResult.Success();
     }
 
+    /// <inheritdoc />
     public async ValueTask<AtriumResult> AddToRoleAsync(
         long userId,
         string roleName,
@@ -131,6 +136,7 @@ public sealed class AtriumRoleManager(
         return AtriumResult.Success();
     }
 
+    /// <inheritdoc />
     public async ValueTask<AtriumResult> RemoveFromRoleAsync(
         long userId,
         string roleName,
@@ -163,6 +169,7 @@ public sealed class AtriumRoleManager(
         return AtriumResult.Success();
     }
 
+    /// <inheritdoc />
     public async ValueTask<IReadOnlyList<string>> GetRoleNamesAsync(
         long userId,
         CancellationToken cancellationToken = default)

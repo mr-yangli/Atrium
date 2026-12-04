@@ -12,6 +12,7 @@ public sealed class AtriumRefreshTokenService(
     IAtriumIdGenerator ids,
     TimeProvider clock) : IAtriumRefreshTokenService
 {
+    /// <inheritdoc />
     public async ValueTask<AtriumResult<AtriumRefreshTokenTicket>> IssueAsync(
         long userId,
         CancellationToken cancellationToken = default)
@@ -34,6 +35,7 @@ public sealed class AtriumRefreshTokenService(
             await CreateAsync(user, familyId: null, replaced: null, cancellationToken).ConfigureAwait(false));
     }
 
+    /// <inheritdoc />
     public async ValueTask<AtriumResult<AtriumRefreshTokenTicket>> RedeemAsync(
         string token,
         CancellationToken cancellationToken = default)
@@ -92,6 +94,7 @@ public sealed class AtriumRefreshTokenService(
         }
     }
 
+    /// <inheritdoc />
     public async ValueTask<AtriumResult> RevokeAsync(
         string token,
         string reason,
@@ -112,6 +115,7 @@ public sealed class AtriumRefreshTokenService(
         return AtriumResult.Success();
     }
 
+    /// <inheritdoc />
     public async ValueTask<AtriumResult> RevokeAllAsync(
         long userId,
         string reason,

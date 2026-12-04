@@ -4,8 +4,10 @@ using Microsoft.Extensions.Options;
 
 namespace Atrium.Options;
 
+/// <summary>Options helpers that bind from configuration and validate at startup.</summary>
 public static class AtriumOptionsServiceCollectionExtensions
 {
+/// <summary>Binds <typeparamref name="TOptions"/> from the section named after the type and validates it when the host starts, so a malformed configuration fails startup rather than the first request that reads a value.</summary>
     public static OptionsBuilder<TOptions> AddAtriumOptions<TOptions>(
         this IServiceCollection services,
         IConfiguration configuration)
@@ -24,6 +26,7 @@ public static class AtriumOptionsServiceCollectionExtensions
         return services.AddAtriumOptions<TOptions>(configuration, sectionName);
     }
 
+/// <summary>Same as the single-argument form with an explicit configuration section, for hosts that keep settings under a different root.</summary>
     public static OptionsBuilder<TOptions> AddAtriumOptions<TOptions>(
         this IServiceCollection services,
         IConfiguration configuration,

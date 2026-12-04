@@ -20,6 +20,7 @@
     <ProjectReference Include="..\..\src\Atrium.ObjectMapping\Atrium.ObjectMapping.csproj" />
     <ProjectReference Include="..\..\src\Atrium.ObjectMapping.Mapperly\Atrium.ObjectMapping.Mapperly.csproj" />
     <ProjectReference Include="..\..\src\Atrium.AspNetCore\Atrium.AspNetCore.csproj" />
+    <ProjectReference Include="..\..\src\Atrium.AspNetCore.AuditLogging\Atrium.AspNetCore.AuditLogging.csproj" />
     <ProjectReference Include="..\..\src\Atrium.AspNetCore.Crypto\Atrium.AspNetCore.Crypto.csproj" />
     <ProjectReference Include="..\..\src\Atrium.AspNetCore.Scalar\Atrium.AspNetCore.Scalar.csproj" />
     <ProjectReference Include="..\..\src\Atrium.AuditLogging\Atrium.AuditLogging.csproj" />

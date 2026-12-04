@@ -29,15 +29,21 @@ public sealed class AtriumIdempotencyRecord
     /// <summary>UTC instant after which the key may be reused.</summary>
     public DateTime ExpiresAt { get; set; }
 
+    /// <summary>HTTP status of the stored response, replayed verbatim.</summary>
     public int ResponseStatus { get; set; }
 
+    /// <summary>Content type of the stored response.</summary>
     public string? ResponseContentType { get; set; }
 
+    /// <summary>Stored response body, bounded by the configured limit.</summary>
     public byte[]? ResponseBody { get; set; }
 
+    /// <summary>Safe response headers as JSON. Cookies are excluded, so a replay cannot re-issue a session.</summary>
     public string ResponseHeaders { get; set; } = "{}";
 
+    /// <summary>UTC instant the key was claimed.</summary>
     public DateTime CreatedAt { get; set; }
 
+    /// <summary>UTC instant the response was stored, or null while the operation is still in progress.</summary>
     public DateTime? CompletedAt { get; set; }
 }

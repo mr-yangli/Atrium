@@ -1,5 +1,6 @@
 namespace Atrium.Results;
 
+/// <summary>Outcome of an operation that can fail for reasons the caller must handle: expected failures are values, only programmer errors and infrastructure faults throw.</summary>
 public sealed class AtriumResult<T>
     where T : notnull
 {
@@ -19,20 +20,26 @@ public sealed class AtriumResult<T>
         IsSuccess = false;
     }
 
+    /// <summary>Whether the operation produced a value.</summary>
     public bool IsSuccess { get; }
 
+    /// <summary>Whether the operation produced an <see cref="Error"/>.</summary>
     public bool IsFailure => !IsSuccess;
 
+    /// <summary>The result value; reading it on a failure throws rather than returning a default.</summary>
     public T Value => IsSuccess
         ? _value!
         : throw new InvalidOperationException("A failed result does not contain a value.");
 
+    /// <summary>The failure; reading it on success throws.</summary>
     public AtriumError Error => IsFailure
         ? _error!
         : throw new InvalidOperationException("A successful result does not contain an error.");
 
+    /// <summary>Creates a successful result. Named <c>Of</c> on the non-generic form because <c>Task.Success</c> is a member, not a method, and a static with that name hides it in derived scopes.</summary>
     public static AtriumResult<T> Success(T value) => new(value);
 
+    /// <summary>Creates a failed result.</summary>
     public static AtriumResult<T> Failure(AtriumError error)
     {
         ArgumentNullException.ThrowIfNull(error);

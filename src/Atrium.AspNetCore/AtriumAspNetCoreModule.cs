@@ -10,9 +10,11 @@ using Atrium.Validation;
 
 namespace Atrium.AspNetCore;
 
+/// <summary>Composes the web layer. It references no cache or database provider, so using this package cannot pull an ORM or a Redis client into a web host.</summary>
 [DependsOn(typeof(AtriumValidationModule), typeof(AtriumSecurityModule), typeof(AtriumMultiTenancyModule))]
 public sealed class AtriumAspNetCoreModule : AtriumModule
 {
+    /// <inheritdoc />
     public override void ConfigureServices(AtriumModuleContext context)
     {
         context.Services.AddExceptionHandler<AtriumExceptionHandler>();

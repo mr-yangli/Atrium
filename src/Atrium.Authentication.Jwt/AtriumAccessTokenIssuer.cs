@@ -24,6 +24,7 @@ public sealed class AtriumAccessTokenIssuer : IAtriumAccessTokenIssuer
     readonly AtriumJwtOptions _settings;
     readonly TimeProvider _clock;
 
+    /// <summary>Creates the issuer.</summary>
     public AtriumAccessTokenIssuer(IOptions<AtriumJwtOptions> options, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -32,6 +33,7 @@ public sealed class AtriumAccessTokenIssuer : IAtriumAccessTokenIssuer
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
     }
 
+    /// <summary>Mints an access token carrying subject, tenant, and roles.</summary>
     public AtriumAccessToken Issue(AtriumUser user, IReadOnlyList<string> roleNames)
     {
         ArgumentNullException.ThrowIfNull(user);
@@ -74,6 +76,7 @@ public sealed class AtriumAccessTokenIssuer : IAtriumAccessTokenIssuer
         return new AtriumAccessToken(_handler.CreateToken(descriptor), expiresAt);
     }
 
+    /// <summary>Validates signature, lifetime, issuer, audience, and algorithm. The algorithm is pinned rather than read from the header, which is what rejects <c>alg=none</c> and key-type substitution.</summary>
     public async ValueTask<AtriumTokenValidationResult> ValidateAsync(
         string token,
         CancellationToken cancellationToken = default)

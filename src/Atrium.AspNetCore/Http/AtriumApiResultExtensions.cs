@@ -4,8 +4,10 @@ using HttpResults = Microsoft.AspNetCore.Http.Results;
 
 namespace Atrium.AspNetCore.Http;
 
+/// <summary>Maps application results into HTTP responses.</summary>
 public static class AtriumApiResultExtensions
 {
+    /// <summary>Maps an application result to an HTTP response using the uniform envelope: success writes the payload, failure writes the stable code and a safe message with the chosen status.</summary>
     public static IResult ToApiResult<T>(
         this AtriumResult<T> result,
         HttpContext httpContext,
@@ -37,6 +39,7 @@ public static class AtriumApiResultExtensions
     /// Maps a valueless application result, so a command that only reports acceptance still produces a
     /// real HTTP status instead of a successful envelope wrapping a failure.
     /// </summary>
+    /// <summary>Maps an <c>AtriumResult</c> to an API result with an explicit failure status.</summary>
     public static IResult ToApiResult(
         this AtriumResult result,
         HttpContext httpContext,

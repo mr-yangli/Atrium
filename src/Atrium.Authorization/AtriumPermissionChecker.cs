@@ -20,9 +20,11 @@ public sealed class AtriumPermissionChecker(
 {
     readonly IPermissionValueProvider[] _providers = [.. providers];
 
+    /// <inheritdoc />
     public ValueTask<bool> IsGrantedAsync(string name, CancellationToken cancellationToken = default)
         => EvaluateAsync([name], requireAll: false, cancellationToken);
 
+    /// <inheritdoc />
     public async ValueTask<IReadOnlyDictionary<string, bool>> IsGrantedAsync(
         IReadOnlyCollection<string> names,
         CancellationToken cancellationToken = default)
@@ -38,6 +40,7 @@ public sealed class AtriumPermissionChecker(
         return results;
     }
 
+    /// <inheritdoc />
     public ValueTask<bool> IsGrantedAnyAsync(
         IReadOnlyCollection<string> names,
         CancellationToken cancellationToken = default)

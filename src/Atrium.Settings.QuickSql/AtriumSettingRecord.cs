@@ -17,6 +17,7 @@ namespace Atrium.Settings.QuickSql;
 [Index(nameof(OwnerKey), nameof(Name), IsUnique = true)]
 public sealed class AtriumSettingRecord
 {
+    /// <summary>QuickId assigned identifier.</summary>
     [Key]
     [QuickColumn(IsIdentity = TriState.No)]
     public long Id { get; set; }
@@ -43,7 +44,9 @@ public sealed class AtriumSettingRecord
     [StringLength(4096)]
     public string Value { get; set; } = string.Empty;
 
+    /// <summary>UTC instant the override was first written.</summary>
     public DateTime CreatedAt { get; set; }
 
+    /// <summary>UTC instant of the most recent change, or null if it never changed.</summary>
     public DateTime? ModifiedAt { get; set; }
 }

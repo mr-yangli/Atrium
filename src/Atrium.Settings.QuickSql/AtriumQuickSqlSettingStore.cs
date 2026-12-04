@@ -12,6 +12,7 @@ namespace Atrium.Settings.QuickSql;
 [AtriumRegisterServices(ServiceLifetime.Scoped, Services = [typeof(IAtriumSettingStore)])]
 public sealed class AtriumQuickSqlSettingStore(QuickSqlOrm orm, IAtriumIdGenerator ids) : IAtriumSettingStore
 {
+    /// <summary>Reads one override at the exact owner level, because falling back here would erase the difference between 'the tenant never chose a value' and 'the tenant chose the default', which is the only way a delete can restore the level above.</summary>
     public async ValueTask<string?> GetAsync(
         string name,
         long? tenantId,
@@ -27,6 +28,7 @@ public sealed class AtriumQuickSqlSettingStore(QuickSqlOrm orm, IAtriumIdGenerat
         return row?.Value;
     }
 
+    /// <inheritdoc />
     public async ValueTask<IReadOnlyList<AtriumSettingValue>> GetAllAsync(
         long? tenantId,
         string? userId,
@@ -52,6 +54,7 @@ public sealed class AtriumQuickSqlSettingStore(QuickSqlOrm orm, IAtriumIdGenerat
         return result;
     }
 
+    /// <inheritdoc />
     public async ValueTask SetAsync(
         string name,
         string value,
@@ -92,6 +95,7 @@ public sealed class AtriumQuickSqlSettingStore(QuickSqlOrm orm, IAtriumIdGenerat
             .ConfigureAwait(false);
     }
 
+    /// <inheritdoc />
     public async ValueTask DeleteAsync(
         string name,
         long? tenantId,

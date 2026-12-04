@@ -11,11 +11,14 @@ namespace Atrium.Authorization;
 /// </remarks>
 public sealed class NoopPermissionCacheInvalidator : IAtriumPermissionCacheInvalidator
 {
+    /// <inheritdoc />
     public ValueTask InvalidateUserAsync(string userId, CancellationToken cancellationToken)
         => ValueTask.CompletedTask;
 
+    /// <inheritdoc />
     public ValueTask InvalidateTenantAsync(long? tenantId, CancellationToken cancellationToken)
         => ValueTask.CompletedTask;
 
+    /// <inheritdoc />
     public ValueTask InvalidateAllAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }

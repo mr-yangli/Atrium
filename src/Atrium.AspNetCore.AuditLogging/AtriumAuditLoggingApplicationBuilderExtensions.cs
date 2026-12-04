@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Builder;
-using Atrium.AspNetCore.AuditLogging;
 
-namespace Atrium.AspNetCore;
+namespace Atrium.AspNetCore.AuditLogging;
 
 /// <summary>Pipeline registration for request auditing.</summary>
 public static class AtriumAuditLoggingApplicationBuilderExtensions

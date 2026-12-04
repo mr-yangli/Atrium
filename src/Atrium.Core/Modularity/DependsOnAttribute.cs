@@ -1,8 +1,10 @@
 namespace Atrium.Modularity;
 
+/// <summary>Declares the modules that must be configured and initialized before this one.</summary>
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
 public sealed class DependsOnAttribute : Attribute
 {
+    /// <summary>Lists the required modules.</summary>
     public DependsOnAttribute(params Type[] moduleTypes)
     {
         ArgumentNullException.ThrowIfNull(moduleTypes);
@@ -15,5 +17,6 @@ public sealed class DependsOnAttribute : Attribute
         ModuleTypes = Array.AsReadOnly(moduleTypes.ToArray());
     }
 
+    /// <summary>Declared dependencies, in declaration order.</summary>
     public IReadOnlyList<Type> ModuleTypes { get; }
 }

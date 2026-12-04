@@ -17,6 +17,7 @@ public sealed class AtriumAuditValueRedactor : IAtriumAuditValueRedactor
 
     readonly AtriumAuditLoggingOptions _options;
 
+    /// <summary>Creates a redactor for one configured policy.</summary>
     public AtriumAuditValueRedactor(IOptions<AtriumAuditLoggingOptions> options)
     {
         _options = options.Value;

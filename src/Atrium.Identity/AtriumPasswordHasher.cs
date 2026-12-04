@@ -14,6 +14,7 @@ public sealed class AtriumPasswordHasher(IOptions<AtriumIdentityOptions> options
     const int Version = 1;
     static readonly char[] Separator = [';'];
 
+    /// <summary>Hashes a password with the configured version and iteration count, embedding both so an upgrade is detectable at verify time.</summary>
     public string Hash(string password)
     {
         ArgumentException.ThrowIfNullOrEmpty(password);
@@ -37,6 +38,7 @@ public sealed class AtriumPasswordHasher(IOptions<AtriumIdentityOptions> options
         }
     }
 
+    /// <summary>Checks a password against a stored digest, reporting whether the stored form should be upgraded. Comparison is constant-time over the digest.</summary>
     public AtriumPasswordVerifyResult Verify(string password, string storedHash)
     {
         if (string.IsNullOrEmpty(password) || string.IsNullOrWhiteSpace(storedHash))

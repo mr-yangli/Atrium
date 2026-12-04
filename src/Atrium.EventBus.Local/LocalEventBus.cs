@@ -33,6 +33,7 @@ public sealed class LocalEventBus(
     bool _scheduledBeforeCommit;
     bool _scheduledAfterCommit;
 
+    /// <inheritdoc />
     public ValueTask PublishAsync<TEvent>(TEvent eventData, CancellationToken cancellationToken = default)
         where TEvent : IAtriumDomainEvent
     {
@@ -41,6 +42,7 @@ public sealed class LocalEventBus(
         return DispatchAsync(beforeCommitPhase: true, cancellationToken);
     }
 
+    /// <inheritdoc />
     public ValueTask PublishAfterCommitAsync<TEvent>(TEvent eventData, CancellationToken cancellationToken = default)
         where TEvent : IAtriumDomainEvent
     {

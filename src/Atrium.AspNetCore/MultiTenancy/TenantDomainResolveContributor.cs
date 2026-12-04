@@ -22,6 +22,7 @@ public sealed class TenantDomainResolveContributor(
     ITenantStore store,
     ILogger<TenantDomainResolveContributor> logger) : ITenantResolveContributor
 {
+    /// <summary>Resolves a tenant from a hostname registered in <c>DomainMappings</c>.</summary>
     public async ValueTask<TenantResolveOutcome> ResolveAsync(
         ITenantResolveContext context,
         CancellationToken cancellationToken)

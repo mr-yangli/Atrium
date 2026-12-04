@@ -10,6 +10,7 @@ public interface IAtriumSettingStore
     /// <param name="name">Setting name.</param>
     /// <param name="tenantId">Tenant row to read; null reads host rows.</param>
     /// <param name="userId">Subject row to read; null reads tenant or host rows.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
     ValueTask<string?> GetAsync(string name, long? tenantId, string? userId, CancellationToken cancellationToken = default);
 
     /// <summary>Reads every stored value that could apply to this scope pair.</summary>

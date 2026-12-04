@@ -1,5 +1,8 @@
 namespace Atrium.Modularity;
 
+/// <summary>
+/// Runs the module lifecycle over a built provider: initialization in dependency order, shutdown in reverse.
+/// </summary>
 public sealed class AtriumApplication : IAsyncDisposable
 {
     readonly IReadOnlyList<AtriumModule> _modules;
@@ -8,6 +11,7 @@ public sealed class AtriumApplication : IAsyncDisposable
     bool _initializationStarted;
     bool _shutdown;
 
+    /// <summary>Runs the module lifecycle over a built service provider: initialization in dependency order, shutdown in reverse. One instance exists per host, created by <c>AddAtriumApplication</c> and driven by a hosted service.</summary>
     internal AtriumApplication(
         IReadOnlyList<AtriumModule> modules,
         IServiceProvider services,
@@ -18,8 +22,10 @@ public sealed class AtriumApplication : IAsyncDisposable
         StartupModuleType = startupModuleType;
     }
 
+    /// <summary>Root module the graph was built from.</summary>
     public Type StartupModuleType { get; }
 
+    /// <summary>Runs the three initialization phases across every module. Idempotent: a second call does nothing, because a host may be started once by the runtime and touched again by tests.</summary>
     public async ValueTask InitializeAsync(CancellationToken cancellationToken = default)
     {
         await _lifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -56,6 +62,7 @@ public sealed class AtriumApplication : IAsyncDisposable
         }
     }
 
+    /// <summary>Runs module shutdown in reverse dependency order, aggregating failures so one module's teardown cannot skip the rest.</summary>
     public async ValueTask ShutdownAsync(CancellationToken cancellationToken = default)
     {
         await _lifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -103,6 +110,7 @@ public sealed class AtriumApplication : IAsyncDisposable
         }
     }
 
+    /// <summary>Shuts the application down if it was never shut down explicitly.</summary>
     public ValueTask DisposeAsync() => ShutdownAsync();
 
     async ValueTask InvokeLifecycleAsync(

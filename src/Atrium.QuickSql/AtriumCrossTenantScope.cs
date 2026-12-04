@@ -10,6 +10,7 @@ public sealed class AtriumCrossTenantScope(
     IServiceProvider services,
     ILogger<AtriumCrossTenantScope> logger) : IAtriumCrossTenantScope
 {
+    /// <inheritdoc />
     public async ValueTask RunAsync(
         string purpose,
         Func<IAtriumCrossTenantSession, CancellationToken, ValueTask> action,
@@ -22,6 +23,7 @@ public sealed class AtriumCrossTenantScope(
         }, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <inheritdoc />
     public async ValueTask<T> RunAsync<T>(
         string purpose,
         Func<IAtriumCrossTenantSession, CancellationToken, ValueTask<T>> action,
@@ -51,6 +53,7 @@ public sealed class AtriumCrossTenantScope(
         }
     }
 
+    /// <inheritdoc />
     public async ValueTask RunForTenantAsync(
         string purpose,
         TenantInfo tenant,
@@ -64,6 +67,7 @@ public sealed class AtriumCrossTenantScope(
         }, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <inheritdoc />
     public async ValueTask<T> RunForTenantAsync<T>(
         string purpose,
         TenantInfo tenant,

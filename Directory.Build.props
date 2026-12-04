@@ -7,5 +7,26 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <Deterministic>true</Deterministic>
+    <!-- 公开 API 带 IntelliSense 文档：与 Quick.Redis 一致，开了就要一直补齐，所以这里同时是门槛。 -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
+
+  <!-- 发布元数据集中在这里，各 csproj 只写 PackageId 与 Description：本框架 27 颗包同仓、同版本、
+       同作者、同许可，逐颗重复一遍只会漂移。版本跟首发达成的口径走 1.0.0，之后按语义化版本递增。 -->
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+    <Authors>YANGLI</Authors>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryType>git</RepositoryType>
+    <RepositoryUrl>https://github.com/mr-yangli/Atrium.git</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/mr-yangli/Atrium</PackageProjectUrl>
+    <PackageTags>atrium;modular-monolith;aspnetcore;multitenancy;authorization;audit;quicksql</PackageTags>
+    <!-- README 打进每颗包，nuget.org 的说明页直接读它；条件判断是为了让 tests 目录（同样继承本文件）
+         不必因为找不到册子而报错，那里 IsPackable=false。 -->
+    <PackageReadmeFile Condition="Exists('$(MSBuildThisFileDirectory)README.md')">README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup Condition="Exists('$(MSBuildThisFileDirectory)README.md')">
+    <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
 </Project>

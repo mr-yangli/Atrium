@@ -5,6 +5,7 @@
   <Project Path="src/Atrium.ObjectMapping/Atrium.ObjectMapping.csproj" />
   <Project Path="src/Atrium.ObjectMapping.Mapperly/Atrium.ObjectMapping.Mapperly.csproj" />
   <Project Path="src/Atrium.AspNetCore/Atrium.AspNetCore.csproj" />
+  <Project Path="src/Atrium.AspNetCore.AuditLogging/Atrium.AspNetCore.AuditLogging.csproj" />
   <Project Path="src/Atrium.Security/Atrium.Security.csproj" />
   <Project Path="src/Atrium.MultiTenancy.Abstractions/Atrium.MultiTenancy.Abstractions.csproj" />
   <Project Path="src/Atrium.MultiTenancy/Atrium.MultiTenancy.csproj" />

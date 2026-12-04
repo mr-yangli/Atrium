@@ -17,6 +17,7 @@ public sealed class AtriumTenantResolutionMiddleware(RequestDelegate next)
     /// <summary>Stable error code returned when a tenant candidate is refused.</summary>
     public const string RejectedErrorCode = "Tenants.NotPermitted";
 
+    /// <summary>Resolves the request's tenant and makes it ambient for the rest of the pipeline. An untrusted candidate is a hard 403: falling back to the host scope would silently widen what the request can see, which is the opposite of what a failed lookup should mean.</summary>
     public async Task InvokeAsync(
         HttpContext httpContext,
         ITenantResolver resolver,

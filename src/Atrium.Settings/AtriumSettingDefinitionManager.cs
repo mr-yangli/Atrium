@@ -11,6 +11,7 @@ public sealed class AtriumSettingDefinitionManager : IAtriumSettingDefinitionMan
 {
     readonly Dictionary<string, AtriumSettingDefinition> _definitions;
 
+    /// <summary>Collects declarations from every provider, failing at construction on a duplicate name.</summary>
     public AtriumSettingDefinitionManager(IEnumerable<IAtriumSettingDefinitionProvider> providers)
     {
         ArgumentNullException.ThrowIfNull(providers);

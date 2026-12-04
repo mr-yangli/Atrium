@@ -14,6 +14,7 @@ namespace Atrium.Identity;
 [Index(nameof(FamilyId))]
 public sealed class AtriumRefreshToken : ITenantEntity
 {
+    /// <summary>QuickId assigned identifier.</summary>
     [Key]
     [QuickColumn(IsIdentity = TriState.No)]
     public long Id { get; set; }
@@ -21,10 +22,12 @@ public sealed class AtriumRefreshToken : ITenantEntity
     /// <inheritdoc />
     public long? TenantId { get; set; }
 
+    /// <summary>Uniqueness scope: <c>t:{TenantId}</c> or <c>host</c>.</summary>
     [Required]
     [StringLength(32)]
     public string OwnerKey { get; set; } = string.Empty;
 
+    /// <summary>Subject the token was issued to.</summary>
     public long UserId { get; set; }
 
     /// <summary>Base64url SHA-256 of the value handed to the client.</summary>
@@ -45,10 +48,13 @@ public sealed class AtriumRefreshToken : ITenantEntity
     [StringLength(64)]
     public string SecurityStamp { get; set; } = string.Empty;
 
+    /// <summary>UTC instant the token was minted.</summary>
     public DateTime IssuedAt { get; set; }
 
+    /// <summary>UTC instant after which the token can no longer be redeemed.</summary>
     public DateTime ExpiresAt { get; set; }
 
+    /// <summary>UTC instant of revocation, rotation, or reuse detection. Never cleared: a revoked row is the evidence that a chain was terminated.</summary>
     public DateTime? RevokedAt { get; set; }
 
     /// <summary>Reason recorded on revocation, for audit rather than client display.</summary>
