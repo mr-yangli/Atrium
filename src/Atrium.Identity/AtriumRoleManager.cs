@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using Atrium.Authorization;
 using Atrium.Id;
 using Atrium.MultiTenancy;
 using Atrium.Results;
@@ -10,7 +11,8 @@ public sealed class AtriumRoleManager(
     AtriumIdentityDbContext db,
     IOptions<AtriumIdentityOptions> options,
     IAtriumIdGenerator ids,
-    ICurrentTenant currentTenant) : IAtriumRoleManager
+    ICurrentTenant currentTenant,
+    IAtriumPermissionCacheInvalidator cache) : IAtriumRoleManager
 {
     public async ValueTask<AtriumResult<AtriumRole>> CreateAsync(
         string name,
@@ -78,6 +80,15 @@ public sealed class AtriumRoleManager(
 
         db.Roles.Remove(role);
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        // Deleting a role silently revokes everything its members had, and those subjects are exactly the
+        // rows this method already loaded, so no tenant-wide sweep is needed.
+        foreach (var membership in memberships)
+        {
+            await InvalidateSubjectAsync(membership.UserId, cancellationToken).ConfigureAwait(false);
+        }
+
+        await InvalidateTenantAsync(cancellationToken).ConfigureAwait(false);
         return AtriumResult.Success();
     }
 
@@ -180,7 +191,22 @@ public sealed class AtriumRoleManager(
         user.ConcurrencyStamp = AtriumIdentityText.RandomToken(options.Value.PasswordSaltSize);
         user.SecurityStamp = AtriumIdentityText.RandomToken(options.Value.PasswordSaltSize);
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        // The stamp ends existing sessions, but the effective permission set is cached by subject, and a
+        // cached set survives a stamp rotation. Without this drop, removing someone from a role leaves
+        // every node answering with the old grants until the entry expires.
+        await InvalidateSubjectAsync(user.Id, cancellationToken).ConfigureAwait(false);
     }
+
+    // A host without a wired cache still gets an invalidator: the contract owner registers a no-op default
+    // in its post phase, so identity writes never depend on the authorization implementation being present.
+    ValueTask InvalidateSubjectAsync(long userId, CancellationToken cancellationToken)
+        => cache.InvalidateUserAsync(
+            userId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            cancellationToken);
+
+    ValueTask InvalidateTenantAsync(CancellationToken cancellationToken)
+        => cache.InvalidateTenantAsync(currentTenant.Id, cancellationToken);
 
     async ValueTask<AtriumRole?> FindNormalizedAsync(string normalized, CancellationToken cancellationToken)
         => string.IsNullOrEmpty(normalized)

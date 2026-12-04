@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using QuickSql;
 using Atrium.Id;
 using Atrium.Results;
 
@@ -75,8 +76,20 @@ public sealed class AtriumRefreshTokenService(
             return Failure("Identity.RefreshTokenInvalid", "The refresh token is no longer valid.");
         }
 
-        return AtriumResult<AtriumRefreshTokenTicket>.Success(
-            await CreateAsync(user, presented.FamilyId, presented, cancellationToken).ConfigureAwait(false));
+        try
+        {
+            return AtriumResult<AtriumRefreshTokenTicket>.Success(
+                await CreateAsync(user, presented.FamilyId, presented, cancellationToken).ConfigureAwait(false));
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // The presented row changed between the read and the rotation save, which for this table means
+            // another redeem got there first. The save is atomic, so no successor of ours committed: the
+            // winner owns the only live token. The family is deliberately not revoked here — a duplicate
+            // submit is not evidence of theft, and revoking would end the session the winner just made.
+            // A token replayed after its rotation completed is still caught by the reuse branch above.
+            return Failure("Identity.RefreshTokenReused", "The refresh token was already used.");
+        }
     }
 
     public async ValueTask<AtriumResult> RevokeAsync(
@@ -136,6 +149,7 @@ public sealed class AtriumRefreshTokenService(
             SecurityStamp = user.SecurityStamp,
             IssuedAt = issuedAt,
             ExpiresAt = issuedAt.Add(settings.RefreshTokenLifetime),
+            ConcurrencyStamp = AtriumIdentityText.RandomToken(settings.PasswordSaltSize),
         };
 
         db.RefreshTokens.Add(row);
@@ -144,6 +158,7 @@ public sealed class AtriumRefreshTokenService(
             // Rotation and invalidation commit together, so a crash cannot leave two live tokens.
             Revoke(replaced, "rotated");
             replaced.ReplacedByHash = row.TokenHash;
+            replaced.ConcurrencyStamp = AtriumIdentityText.RandomToken(settings.PasswordSaltSize);
         }
 
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
@@ -176,6 +191,7 @@ public sealed class AtriumRefreshTokenService(
         {
             token.RevokedAt = clock.GetUtcNow().UtcDateTime;
             token.RevokedReason = reason;
+            token.ConcurrencyStamp = AtriumIdentityText.RandomToken(options.Value.PasswordSaltSize);
         }
     }
 

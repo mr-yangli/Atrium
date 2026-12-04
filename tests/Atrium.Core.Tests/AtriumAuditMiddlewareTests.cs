@@ -128,6 +128,22 @@ public sealed class AtriumAuditMiddlewareTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ExplicitSubmitInsideARequestDoesNotProduceASecondRow()
+    {
+        var (client, services) = await StartAsync();
+        using var response = await client.PostAsync("/audit/refuse", null, TestContext.Current.CancellationToken);
+        Assert.Equal(403, (int)response.StatusCode);
+
+        // The application named its own outcome; the middleware must enrich that same row with the status
+        // rather than append a second root row for the same request.
+        var rows = await EntriesAsync(services, "/audit/refuse");
+        var entry = Assert.Single(rows);
+        Assert.Equal(403, entry.HttpStatusCode);
+        Assert.Equal(AtriumAuditResult.Denied, entry.Result);
+        Assert.Contains("not a member", entry.FailureMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task OneRequestProducesOneRowThatCarriesItsChanges()
     {
         var (client, services) = await StartAsync();
@@ -189,6 +205,14 @@ public sealed class AtriumAuditMiddlewareTests : IAsyncLifetime
             .WithMetadata(new DisableAtriumAuditingAttribute());
         application.MapPost("/audit/boom", BoomAsync);
         application.MapPost("/audit/users", (Func<HttpContext, Task<IResult>>)CreateUserAsync);
+        application.MapPost("/audit/refuse", async (HttpContext context) =>
+        {
+            // A refusal path that records its own outcome, exactly as the audit contract tells callers to do.
+            var audit = context.RequestServices.GetRequiredService<IAtriumAuditLogWriter>();
+            audit.SetAction("orders.refund");
+            await audit.SubmitAsync(AtriumAuditResult.Denied, "The subject is not a member of the tenant.");
+            return HttpResults.StatusCode(403);
+        });
     }
 
     // A throwing lambda cannot convert to RequestDelegate, so the failure is returned as a faulted task.

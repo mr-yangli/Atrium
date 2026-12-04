@@ -37,6 +37,7 @@ public sealed class AtriumAuditLogWriter(
     int _lastErrorOrdinal;
     bool _requestContext;
     bool _rootWritten;
+    bool _preserveRecordedResult;
     bool _enlisted;
 
     /// <inheritdoc />
@@ -238,14 +239,17 @@ public sealed class AtriumAuditLogWriter(
         if (_rootWritten)
         {
             // The row already committed with the data it describes; only the late request fields move.
-            await orm.Update<AtriumAuditLogRecord>()
-                .Set(record => record.Result, entry.Result)
-                .Set(record => record.FailureMessage, entry.FailureMessage)
+            var update = orm.Update<AtriumAuditLogRecord>()
                 .Set(record => record.DurationMilliseconds, entry.DurationMilliseconds)
                 .Set(record => record.HttpStatusCode, entry.HttpStatusCode)
                 .Set(record => record.ResponseBody, entry.ResponseBody)
                 .Set(record => record.ResponseCaptured, entry.ResponseCaptured)
-                .Where(record => record.Id == entry.Id)
+                .Where(record => record.Id == entry.Id);
+            await (_preserveRecordedResult
+                ? update
+                : update
+                    .Set(record => record.Result, entry.Result)
+                    .Set(record => record.FailureMessage, entry.FailureMessage))
                 .ExecuteAffrowsAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -509,6 +513,22 @@ public sealed class AtriumAuditLogWriter(
 
     void Reset()
     {
+        if (_requestContext)
+        {
+            // An explicit SubmitAsync inside a request recorded the application's own outcome before the
+            // pipeline knew the status code. Keep the row identity so the middleware's completion can still
+            // fill status, duration and response into that same row instead of leaving it half-written, and
+            // keep the result the application chose.
+            _changes.Clear();
+            _actions.Clear();
+            _errors.Clear();
+            _action = null;
+            _responseBody = null;
+            _responseContentType = null;
+            _preserveRecordedResult = _rootWritten;
+            return;
+        }
+
         _changes.Clear();
         _actions.Clear();
         _errors.Clear();
@@ -520,6 +540,7 @@ public sealed class AtriumAuditLogWriter(
         _requestContext = false;
         _rootWritten = false;
         _lastErrorOrdinal = 0;
+        _preserveRecordedResult = false;
     }
 
     static string? Truncate(string? value, int maximum)

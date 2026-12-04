@@ -59,6 +59,15 @@ public sealed class AtriumRefreshToken : ITenantEntity
     [StringLength(64)]
     public string? ReplacedByHash { get; set; }
 
+    /// <summary>
+    /// Rotation guard. QuickSql treats a member with this name as a concurrency token, so a redeem that
+    /// loaded an un-revoked row cannot quietly overwrite one that another redeem already rotated: the losing
+    /// save fails, and rotation stays single-use across processes.
+    /// </summary>
+    [Required]
+    [StringLength(64)]
+    public string ConcurrencyStamp { get; set; } = string.Empty;
+
     /// <summary>Gets whether the token can still be redeemed at the given UTC instant.</summary>
     public bool IsUsable(DateTime utcNow) => RevokedAt is null && ExpiresAt > utcNow;
 }

@@ -1,0 +1,21 @@
+namespace Atrium.Authorization;
+
+/// <summary>
+/// Permission-cache invalidator used when no cache is wired.
+/// </summary>
+/// <remarks>
+/// Identity writes must be able to run without the authorization implementation assembly present, and a
+/// missing cache has nothing to invalidate. This exists so that absence is a working configuration rather
+/// than a composition error; the real invalidator is registered during the module configuration phase,
+/// which runs before the default is offered, so a wired cache always wins.
+/// </remarks>
+public sealed class NoopPermissionCacheInvalidator : IAtriumPermissionCacheInvalidator
+{
+    public ValueTask InvalidateUserAsync(string userId, CancellationToken cancellationToken)
+        => ValueTask.CompletedTask;
+
+    public ValueTask InvalidateTenantAsync(long? tenantId, CancellationToken cancellationToken)
+        => ValueTask.CompletedTask;
+
+    public ValueTask InvalidateAllAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
+}

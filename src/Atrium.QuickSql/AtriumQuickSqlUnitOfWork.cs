@@ -68,8 +68,8 @@ internal sealed class AtriumQuickSqlUnitOfWork(
             await SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
             // Pre-commit work can write, so participants save a second time inside the same transaction.
-            // Without any callback there is nothing new to flush, and re-running a participant's save would
-            // replay one-shot work such as an idempotency completion.
+            // Participants that must run once (an idempotency completion, a lease release) guard themselves:
+            // skipping the second pass altogether would drop whatever the pre-commit callbacks produced.
             if (_preCommit.Count > 0)
             {
                 foreach (var callback in _preCommit)

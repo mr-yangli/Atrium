@@ -3,6 +3,7 @@ using QuickSql;
 using QuickSql.Schema;
 using Atrium.Data;
 using Atrium.Modularity;
+using Atrium.MultiTenancy;
 using Atrium.QuickSql;
 using Atrium.Uow;
 using Xunit;
@@ -102,6 +103,24 @@ public sealed class AtriumDbMigratorTests : IDisposable
     }
 
     [Fact]
+    public async Task UnregisteredTenantTargetIsRefusedRatherThanSeedingTheHost()
+    {
+        using var provider = BuildProvider();
+
+        // Routing is decided from the tenant record the store hands back. Guessing it from a bare id
+        // defaulted the tenant to the shared database, which seeded a dedicated-database tenant into the
+        // host and still reported success.
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            AtriumDbMigrator.RunAsync(
+                provider,
+                new AtriumMigrationOptions { TenantTargets = [99] },
+                TestContext.Current.CancellationToken).AsTask());
+
+        Assert.Contains("99", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("not registered", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task SchemaOnlyAndSeedOnlyRunsAreBothSupported()
     {
         using var provider = BuildProvider();
@@ -129,6 +148,11 @@ public sealed class AtriumDbMigratorTests : IDisposable
         var services = new ServiceCollection();
         services.AddSingleton(TimeProvider.System);
         services.AddLogging();
+        services.Configure<AtriumMultiTenancyOptions>(options =>
+        {
+            options.Tenants.Add(new TenantDefinition { Id = 1, Key = "one", Name = "One" });
+            options.Tenants.Add(new TenantDefinition { Id = 2, Key = "two", Name = "Two" });
+        });
         // Contributors and the version store arrive through the convention scan, the way a host would get them.
         services.AddAtriumApplication<MigratorHostModule>();
         // Registered here rather than discovered: public top-level contributors would join every other
@@ -147,7 +171,11 @@ public sealed class AtriumDbMigratorTests : IDisposable
         return provider;
     }
 
-    [DependsOn(typeof(AtriumQuickSqlModule), typeof(AtriumDataSeedModule), typeof(AtriumUowModule))]
+    [DependsOn(
+        typeof(AtriumQuickSqlModule),
+        typeof(AtriumDataSeedModule),
+        typeof(AtriumUowModule),
+        typeof(AtriumMultiTenancyModule))]
     sealed class MigratorHostModule : AtriumModule;
 
     sealed class BaselineSeedContributor : IDataSeedContributor

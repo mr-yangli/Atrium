@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using QuickSql;
 using QuickSql.Schema;
+using System.Globalization;
 using Atrium.Authorization;
 using Atrium.Identity;
 using Atrium.Modularity;
@@ -325,6 +326,74 @@ public sealed class AtriumIdentityTests : IDisposable
     }
 
     [Fact]
+    public async Task ConcurrentRedeemOfTheSameTokenLeavesOneSuccessor()
+    {
+        await using var first = CreateScope(TenantOne);
+        var user = (await first.User.CreateAsync("ada", "Password1234")).Value;
+        var token = (await first.Tokens.IssueAsync(user.Id)).Value.Token;
+
+        await using var left = CreateScope(TenantOne);
+        await using var right = CreateScope(TenantOne);
+        var results = await Task.WhenAll(
+            left.Tokens.RedeemAsync(token).AsTask(),
+            right.Tokens.RedeemAsync(token).AsTask());
+
+        var successes = results.Count(static result => result.IsSuccess);
+        Assert.True(successes == 1, "codes: " + string.Join(",", results.Select(static result => result.IsSuccess ? "ok" : result.Error.Code)));
+        Assert.Contains(results, static result => result.IsFailure);
+
+        // One presented token may mint one successor. Before the claim was conditional, both redeemers
+        // inserted a row and each overwrote the other's reuse marker, so the chain had two live tokens.
+        // Read from a scope that never touched these rows: the writer scope still holds its own
+        // tracked copies, and a bulk or cross-scope change is invisible through them.
+        await using var witness = CreateScope(TenantOne);
+        var db = witness.Services.GetRequiredService<AtriumIdentityDbContext>();
+        var rows = await db.RefreshTokens
+            .Where(row => row.UserId == user.Id)
+            .ToListAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(1, rows.Count(static row => row.ReplacedByHash is not null));
+
+        // Whether the loser sees an un-rotated row (lost claim) or an already-rotated one (reuse branch)
+        // depends on interleaving, so the invariant is "at most one live token", not a fixed branch.
+        Assert.True(rows.Count(static row => row.RevokedAt is null) <= 1, "live: " + rows.Count(static row => row.RevokedAt is null));
+        Assert.All(rows, static row => Assert.False(string.IsNullOrEmpty(row.ConcurrencyStamp)));
+    }
+
+    [Fact]
+    public async Task ChangePassword_HonoursLockoutDisabledAndCountsFailures()
+    {
+        await using var scope = CreateScope(TenantOne);
+        var user = (await scope.User.CreateAsync("ada", "Password1234")).Value;
+
+        // The endpoint verifies a password, so wrong guesses must burn the same budget as signing in.
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            Assert.Equal(
+                "Identity.InvalidCurrentPassword",
+                (await scope.User.ChangePasswordAsync(user.Id, "wrong-password", "Another1Password")).Error.Code);
+        }
+
+        Assert.Equal(
+            "Identity.LockedOut",
+            (await scope.User.ChangePasswordAsync(user.Id, "Password1234", "Another1Password")).Error.Code);
+
+        await scope.User.SetLockoutEndAsync(user.Id, null);
+        Assert.True((await scope.User.SetEnabledAsync(user.Id, isEnabled: false)).IsSuccess);
+        Assert.Equal(
+            "Identity.Disabled",
+            (await scope.User.ChangePasswordAsync(user.Id, "Password1234", "Another1Password")).Error.Code);
+
+        await scope.User.SetEnabledAsync(user.Id, isEnabled: true);
+        Assert.True((await scope.User.ChangePasswordAsync(user.Id, "Password1234", "Another1Password")).IsSuccess);
+
+        // A successful change is proof of possession, so the guess history must not stay against the account.
+        var changed = await scope.User.FindByIdAsync(user.Id);
+        Assert.Equal(0, changed!.AccessFailedCount);
+        Assert.Null(changed.LockoutEnd);
+    }
+
+    [Fact]
     public async Task RefreshTokens_ExpireAndFollowAccountState()
     {
         await using var scope = CreateScope(TenantOne);
@@ -369,6 +438,48 @@ public sealed class AtriumIdentityTests : IDisposable
 
         await using var two = CreateScope(TenantTwo);
         Assert.Equal("Identity.RefreshTokenUnknown", (await two.Tokens.RedeemAsync(token)).Error.Code);
+    }
+
+    [Fact]
+    public async Task RoleMembershipChangesInvalidateTheSubjectsCachedDecision()
+    {
+        var recorder = new RecordingInvalidator();
+
+        // Registered before the module graph runs, so it outranks both the no-op default and the real
+        // cache: the property under test is that these writes reach an invalidator at all.
+        using var provider = BuildProvider(services =>
+            services.AddSingleton<IAtriumPermissionCacheInvalidator>(recorder));
+        using var scope = provider.CreateScope();
+        var undo = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(TenantOne);
+        var roles = scope.ServiceProvider.GetRequiredService<IAtriumRoleManager>();
+        var users = scope.ServiceProvider.GetRequiredService<IAtriumUserManager>();
+
+        var role = (await roles.CreateAsync("editors")).Value;
+        var user = (await users.CreateAsync("ada", "Password1234")).Value;
+        var subject = user.Id.ToString(CultureInfo.InvariantCulture);
+
+        recorder.Users.Clear();
+        Assert.True((await roles.AddToRoleAsync(user.Id, "editors")).IsSuccess);
+        Assert.Equal([subject], recorder.Users);
+
+        recorder.Users.Clear();
+        Assert.True((await roles.RemoveFromRoleAsync(user.Id, "editors")).IsSuccess);
+        Assert.Equal([subject], recorder.Users);
+
+        recorder.Users.Clear();
+        Assert.True((await users.SetEnabledAsync(user.Id, isEnabled: false)).IsSuccess);
+        Assert.Equal([subject], recorder.Users);
+
+        // Deleting a role revokes whatever its members had, so every remaining member is dropped by name and
+        // the tenant scope is dropped as well (role grants may have been the source of the permission).
+        Assert.True((await roles.AddToRoleAsync(user.Id, "editors")).IsSuccess);
+        recorder.Users.Clear();
+        recorder.Tenants.Clear();
+        Assert.True((await roles.DeleteAsync(role.Id)).IsSuccess);
+        Assert.Contains(subject, recorder.Users);
+        Assert.Equal([1L], recorder.Tenants);
+
+        undo.Dispose();
     }
 
     [Fact]
@@ -435,7 +546,7 @@ public sealed class AtriumIdentityTests : IDisposable
 
     static string TempPath() => Path.Combine(Path.GetTempPath(), $"atrium-identity-{Guid.NewGuid():N}.db");
 
-    ServiceProvider BuildProvider()
+    ServiceProvider BuildProvider(Action<ServiceCollection>? configure = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton<TimeProvider>(_clock);
@@ -457,6 +568,8 @@ public sealed class AtriumIdentityTests : IDisposable
             builder.ForceSchemaSync = true;
         });
 
+        configure?.Invoke(services);
+
         var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         AtriumQuickSqlSchema.SyncStructureAsync(provider).GetAwaiter().GetResult();
         return provider;
@@ -474,6 +587,27 @@ public sealed class AtriumIdentityTests : IDisposable
             scope.ServiceProvider.GetRequiredService<IAtriumPermissionGrantManager>(),
             scope.ServiceProvider.GetRequiredService<IAtriumPermissionChecker>(),
             scope.ServiceProvider.GetRequiredService<IAtriumRefreshTokenService>());
+    }
+
+    sealed class RecordingInvalidator : IAtriumPermissionCacheInvalidator
+    {
+        public List<string> Users { get; } = [];
+
+        public List<long?> Tenants { get; } = [];
+
+        public ValueTask InvalidateUserAsync(string userId, CancellationToken cancellationToken)
+        {
+            Users.Add(userId);
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask InvalidateTenantAsync(long? tenantId, CancellationToken cancellationToken)
+        {
+            Tenants.Add(tenantId);
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask InvalidateAllAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
     }
 
     sealed class IdentityScope(

@@ -117,15 +117,27 @@ public sealed class AtriumRedisCachingTests
         var firstPermission = new AtriumPermissionCache(firstCache, MicrosoftOptions(TimeSpan.FromMinutes(5)));
         var secondPermission = new AtriumPermissionCache(secondCache, MicrosoftOptions(TimeSpan.FromMinutes(5)));
         var granted = new HashSet<string>(StringComparer.Ordinal) { "Docs.Write" };
+        var token = TestContext.Current.CancellationToken;
 
-        await firstPermission.SetAsync(tenantId: 1, userId: "user-7", granted, TestContext.Current.CancellationToken);
+        // What the checker does: read the epoch, then read and later write under that same epoch.
+        var observedEpoch = await firstPermission.GetEpochAsync(1, token);
+        await firstPermission.SetAsync(1, "user-7", observedEpoch, granted, token);
 
-        Assert.Equal(granted, await secondPermission.GetAsync(1, "user-7", TestContext.Current.CancellationToken));
+        Assert.Equal(
+            granted,
+            await secondPermission.GetAsync(1, "user-7", await secondPermission.GetEpochAsync(1, token), token));
 
-        await secondPermission.InvalidateTenantAsync(1, TestContext.Current.CancellationToken);
+        await secondPermission.InvalidateTenantAsync(1, token);
 
         // The node that cached the decision must not keep serving it after another node revoked it.
-        Assert.Null(await firstPermission.GetAsync(1, "user-7", TestContext.Current.CancellationToken));
+        Assert.Null(
+            await firstPermission.GetAsync(1, "user-7", await firstPermission.GetEpochAsync(1, token), token));
+
+        // And the decision computed against the pre-revocation state, arriving late, must stay invisible
+        // rather than resurrect the revoked grant for a whole cache lifetime.
+        await firstPermission.SetAsync(1, "user-7", observedEpoch, granted, token);
+        Assert.Null(
+            await firstPermission.GetAsync(1, "user-7", await firstPermission.GetEpochAsync(1, token), token));
     }
 
     [Fact]

@@ -459,6 +459,8 @@ if (args.Contains("migrate"))
 
 执行形状：`options.SyncSchema` 先跑一次 `AtriumQuickSqlSchema.SyncStructureAsync`（登记全部 contributor 实体再同步），随后按 `TenantTargets` × 贡献者清单逐个执行——**每个贡献者一个 DI scope、一个工作单元**，`DataSeedRunner` 只在版本记录与本次种子数据同事务提交后才算完成。因此进程被中途杀掉只会丢掉正在跑的那一个贡献者：下一次重跑从它继续，已完成的既不重复也不漏（`AtriumDbMigratorTests` 用"第二个贡献者抛异常"钉住这条）。基线贡献者（无 Version）每次都会再跑，按 §11 的规则自己保持幂等。
 
+租户目标在使用前先从 `ITenantStore` **水合成 `TenantInfo`**，并且顺序是"先设上下文、再解析 scope 里的服务"：连接路由读的是 ambient `TenantInfo.IsSharedDatabase`，而 `ICurrentTenant.Change(long?)` 造出来的记录不带存储模式，按裸 id 切换会让 `DatabasePerTenant` 租户的种子（连版本记录一起）写进主机库还报成功；ORM 又是在解析那一刻定连接的，先解析后切租户等于白切。没有登记该租户时当场抛错，不做"大概都在共享库"的猜测；完全没有 `ITenantStore` 时才退回合成记录（此时所有租户同库，语义成立）。**尚未验证的部分**：真正的多库路由（每个租户一条不同连接串）没有用例覆盖，这里只测了"贡献者看到的租户上下文正确"与"未登记目标被拒"。
+
 一个 scope 只允许一个工作单元是刻意的（见 `AtriumQuickSqlUnitOfWorkManager`）：QuickSql 的会话事务在 ORM 实例上钉位，环境槽位是 AsyncLocal，只有把 Begin 放到独立执行流才不会污染调用帧；跨库并行迁移请各库用自己的 scope 与执行流。版本存储 `AtriumQuickSqlDataSeedVersionStore` 由 §3.4 的约定注册（`IDataSeedVersionStore` 名字不匹配，用 `[AtriumRegisterServices(Services = …)]` 声明），模块里不再手写 `AddScoped`。
 
 SQL 文件级的版本化 migration（脚本资源、校验和、按目标库执行）仍未实现：当前只记录"贡献者名 + 版本"，删列/改主键这类破坏性变更还得靠上面那条审查 DDL 的流程，不要误认为已经具备。
@@ -651,6 +653,7 @@ if (app.Environment.IsDevelopment())
 - 通过 `AddAtriumRateLimiting(...)` 注册 ASP.NET Core 原生策略，或用 `AddAtriumFixedWindowRateLimitPolicy(...)` 快速注册 fixed-window；应用服务方法使用 `[AtriumRateLimit("policy-name")]` 生成 endpoint policy metadata，并在 routing 后调用 `UseAtriumRateLimiter()`。拒绝响应使用标准 envelope、HTTP 429 和 limiter 提供的 `Retry-After`。登录、refresh token、短信验证码和高成本查询应使用互相独立的策略。
 - 仅使用经验证的身份/tenant context 或受信任的来源地址构造 partition key；不要直接采用客户端 tenant header。避免无界高基数 key。ASP.NET Core 默认 limiter 是单进程协调，不等于集群全局配额；多实例全局限制仍需显式选择共享协调实现并定义故障策略。
 - `[AtriumIdempotent]` 仅为选定写 endpoint 启用 `Idempotency-Key`。Host 必须调用 `AddAtriumIdempotency()`，并注册 `IAtriumIdempotencyStore` 与 `IAtriumIdempotencyPartitionResolver`；缺失 key 返回 400、处理中或同 key 不同请求返回 409、store 故障 fail-closed 返回 503。partition resolver 必须使用已认证主体/已验证 tenant 等受信任 scope；store 要原子比较 SHA-256 请求摘要并获取 key。摘要绑定 method、Host、escaped path/query、Content-Type、Accept/Accept-Encoding/Accept-Language/Content-Encoding 与有界请求 body；默认请求/响应 body 上限各 1 MiB，配置上限各 64 MiB。响应快照重放 status、body、Content-Type 及有限的安全 header；不支持 `Set-Cookie` 响应。
+- 工作单元在有 pre-commit 回调时会**再保存一遍参与者**（回调本身可能产生新写，审计器就靠这一趟落盘），所以**一次性**的参与者必须自己幂等：`CompletionParticipant` 记住已经写过，第二趟直接跳过。否则第二次 `UPDATE … WHERE Status = InProgress` 影响 0 行被判成租约失效，一笔本来正确的业务写被回滚，而幂等键还被占着。规则写在 `AtriumQuickSqlUnitOfWork.CommitAsync` 的注释里，用例是 `PreCommitWorkDoesNotReplayTheCompletionParticipant`。
 - store 的完成记录必须与业务写入处于同一个数据库事务，避免“业务已写但未记录幂等键”。不提供内存成功回退，也不能把自定义 store 宣称为跨消息代理的 exactly-once 保证。获取后发生不确定错误时该 key 保持处理中直至 provider 的保留期限到期，降低重复执行风险；保留期过后同一 key 可再次执行。
 - 持久化契约位于 `Atrium.Idempotency`，provider 位于 `Atrium.Idempotency.QuickSql`。当请求中注册了 `Atrium.Uow` 适配器时，idempotency middleware 在成功获取 key 后打开外层工作单元：endpoint 通过 `IAtriumUnitOfWorkManager.Current` 登记业务 context，store 的 `CompleteAsync` 登记完成记录，middleware 统一提交；异常、响应超限或提交失败时回滚，key 留在 in-progress 直到保留期到期。没有 UoW 适配器时仍使用存储自身的事务语义，但不承诺与业务写入同事务。获取 key 使用主键插入或带 lease 条件的更新，不做长时间持有事务。
 
@@ -660,7 +663,7 @@ if (app.Environment.IsDevelopment())
 
 - 使用 QuickSql 管理用户、凭证摘要、启停状态、角色关联、refresh token 记录和撤销记录。
 - 通过 ASP.NET Core JWT Bearer 组件验证 token；框架负责用户认证数据和签发流程，不自制加密算法。
-- Access token 使用短有效期；refresh token 采用高熵随机值，服务端仅保存摘要，单次轮换并检测重放；登出/封禁时可撤销 refresh token。
+- Access token 使用短有效期；refresh token 采用高熵随机值，服务端仅保存摘要，单次轮换并检测重放；登出/封禁时可撤销 refresh token。轮换是**跨进程原子**的：`AtriumRefreshToken` 带 `ConcurrencyStamp`，QuickSql 按成员名约定把它编进 `WHERE`，两个并发兑现只有一个保存得下来，输的一方收到 `Identity.RefreshTokenReused` 且不会留下第二个后继令牌（`SaveChanges` 自带事务，冲突即整体回滚，插入的候选后继一并作废）。这一路**不吊销整条链**——重复提交不是偷窃的证据，把赢家刚建立的会话一起杀掉只会把可用性问题当成安全问题；真正的重放（兑现已轮换完的旧值）仍由 `ReplacedByHash` 分支判窃并撤销整链。
 - 签名密钥从受保护配置/密钥管理系统加载，支持 `kid` 和密钥轮换；启动时校验 issuer、audience、签名算法、密钥长度与时钟偏差配置。
 - Token 仅放最小稳定声明（subject、tenant、必要的 security stamp/version）；权限变更与租户成员变更应有失效/版本策略，避免发出无限膨胀的权限 claim。
 - 密码哈希使用成熟的标准库实现和可升级参数；不自行设计散列方案。
@@ -675,6 +678,8 @@ if (app.Environment.IsDevelopment())
 
 当前实现中，账号数据由 `Atrium.Identity` 的 QuickSql 表承载：`AtriumUser` / `AtriumRole` / `AtriumUserRole` / `AtriumPermissionGrant` / `AtriumRefreshToken`，主键由 QuickId 雪花分配（`IAtriumIdGenerator` 契约在 `Atrium.Core`，workerId 来自 `AtriumIdentityOptions`）。唯一性不用可空的 `TenantId` 列表达，而是由框架维护的非空 `OwnerKey`（`t:{tenantId}` 或 `host`）与归一化名字组成复合唯一索引，避免各数据库对 NULL 唯一语义不一致。`AtriumPasswordHasher` 使用 PBKDF2-SHA256，散列串内嵌版本与迭代次数，因此上调工作因子只影响下一次改密并可回报 `SuccessNeedsRehash`；失败计数达阈值写 `LockoutEnd`，禁用账号或改密都会轮换 `SecurityStamp`。凭据校验对"用户不存在"与"密码错误"返回同一码，锁定与禁用另有可区分的码。
 
+**改密不是校验密码的旁路**：`ChangePasswordAsync` 与登录走同一套闸——先判 `IsLockedOut`（`Identity.LockedOut`）与 `IsEnabled`（`Identity.Disabled`），当前密码错时同样 `RecordFailedAccessAsync` 计一次失败，成功后把 `AccessFailedCount` 归零并清 `LockoutEnd`。此前它只验当前密码，于是任何知道用户 id 的人都能拿这个端点无限在线爆破，而且被锁/被禁账号照样改密。**注意这条口径的代价**：角色成员关系与授权判定依赖登录时写入 access token 的角色声明（见 §8），所以"从库里移掉角色"最迟在 access token 寿命到期才对所有会话生效；要更短就把 `AccessTokenLifetime` 调小，别指望服务端撤销能穿透一枚已签发的 JWT。
+
 `Atrium.Authentication.Jwt` 侧：`AtriumJwtOptions.Validate()` 在启动时要求 issuer/audience、恰好一枚可签发密钥、HMAC 密钥不少于 32 字节、access token 不超过 1 小时、clock skew 不超过 5 分钟；`kid` 取自密钥标识，`ValidAlgorithms` 锁死 HS256（拒 `alg=none` 与算法替换），处于有效期窗口内的全部密钥参与验签以支持轮换重叠。Bearer 参数经 `AddOptions<JwtBearerOptions>(scheme).Configure<IAtriumAccessTokenIssuer>` 注册，避免与宿主的 options 注册顺序竞争；`MapInboundClaims = false` 保持签发声明原样。登录/刷新/登出端点由生成器产出 `MapAtriumAuthenticationJwtApplicationEndpoints()`，认证拒绝走显式 401/403/423 状态而不是伪装成 200 的 envelope。refresh token 只存 SHA-256 摘要并记录 `FamilyId`：兑现即写 `ReplacedByHash`，再出现已替换的行即判定重放并撤销整条链；账号 stamp 变化、禁用或删除同样终止该链。安全方案由 `AtriumJwtOpenApiSecurityScheme` 贡献给文档，与实际校验方案一致。
 
 外部 OIDC/社交登录可作为后续认证 provider 扩展，不要求本次 v1 依赖 Identity 或实现完整 OAuth Authorization Server。
@@ -685,7 +690,13 @@ if (app.Environment.IsDevelopment())
 
 endpoint policy 适合在进入应用服务前验证通用权限；需要判断用户是否能访问某个具体订单/文件等资源时，应用服务必须先加载资源，再调用资源授权服务执行 resource-based authorization。不能仅凭 endpoint 上的 policy metadata 推断资源所有权已验证。
 
-当前实现中，模块通过 `IPermissionDefinitionProvider` 贡献权限目录，`PermissionDefinitionManager` 冻结目录并对重复名称报错；role/user value provider 批量查询 `IPermissionGrantStore`，显式拒绝覆盖任何授权。未注册 grant store 时默认拒绝。`AddAtriumPermissionPolicies()` 包装已有 policy provider，把裸权限名解析为 policy 并注册 scoped handler；显式注册的同名 policy 优先。有效权限集按主体与租户缓存，缓存键含租户标识和失效代数；`InvalidateUserAsync` / `InvalidateTenantAsync` / `InvalidateAllAsync` 支持按主体、租户和全局失效。`IAtriumResourceAuthorizationService` 按资源类型运行显式 evaluator，任一拒绝即拒绝，否则回退到 permission 判定；`AtriumForbiddenException` 由 `Atrium.AspNetCore` 映射为统一 403 envelope。
+当前实现中，模块通过 `IPermissionDefinitionProvider` 贡献权限目录，`PermissionDefinitionManager` 冻结目录并对重复名称报错；role/user value provider 批量查询 `IPermissionGrantStore`，显式拒绝覆盖任何授权。未注册 grant store 时默认拒绝。`AddAtriumPermissionPolicies()` 包装已有 policy provider，把裸权限名解析为 policy 并注册 scoped handler；显式注册的同名 policy 优先。
+
+有效权限集按主体与租户缓存，键形如 `authz:grants:e{epoch}:t{tenant}:u{subject}`：`epoch` 是**每租户一代**的失效代数，存在同命名空间下的 `authz:epoch:t{tenant}` 哈希字段里，用 `HINCRBY` 原子推进（计数器与 JSON 信封值在 Redis 上不是同一种表示，走 `IncrementAsync` 再按信封读会在共享 provider 上直接读失败）。失效的顺序是**先推进代数、再按模式删除**：一个在撤销之前就开始计算的权限集，写回时落在已经作废旧代命名空间里，读者看不见它，只等多久都不需要——这一点必须靠代际而不是靠"删除"来实现，因为删除挡不住迟到的写回。检查器每轮读一次代数，把同一个值同时用于读和写，所以"写完被淘汰"是确定行为而不是时序运气。`InvalidateAllAsync` 走整片清理（代数一并归零），其残留窗口是同一次清理进行中的迟到写回，这是有意接受的边界而不是遗漏；`InvalidateUserAsync` 除模式删除外还会推进**当前租户**的代数，跨租户的同类条目由删除负责。
+
+需要如实分开两件事：**角色成员关系是通过 access token 里的角色声明进入判定的**（`AtriumAuthApplicationService` 在登录与刷新时用 `GetRoleNamesAsync` 取库，写成 claim），所以移除成员后最迟的失效窗口是 access token 寿命，而不是权限缓存寿命；`RemoveFromRoleAsync` / `AddToRoleAsync` / `DeleteAsync(role)` / `SetEnabledAsync(false)` 仍会调用失效器（`IAtriumPermissionCacheInvalidator`），因为缓存与令牌是两道独立的过期闸，缺一道就是另一种陈旧。宿主没接缓存实现时，`AtriumAuthorizationAbstractionsModule` 在 post 阶段 `TryAdd` 一个 `NoopPermissionCacheInvalidator`，Identity 的写路径因此不强依赖授权实现程序集。
+
+`IAtriumResourceAuthorizationService` 按资源类型运行显式 evaluator，任一拒绝即拒绝，否则回退到 permission 判定；`AtriumForbiddenException` 由 `Atrium.AspNetCore` 映射为统一 403 envelope。
 
 缓存必须有权限变更失效机制；多租户权限查询以当前租户为边界。认证主体无效与已登录但无权限分别返回 401/403。管理员绕过不能由普通业务 claim 或请求参数触发，必须是显式授权代码路径并留下审计事件。
 
@@ -722,7 +733,12 @@ QuickSql 的 `AddQuickSqlOrm` 支持 scoped ORM、按 scope 解析连接串的 f
 
 已落地的接线：`AddAtriumQuickSqlOrm` 在每个 scoped ORM 的 `AfterBuild` 中以接口键 `ITenantEntity` 注册 `mandatory: true` 过滤器（`IgnoreQueryFilters()` 压不住），并按 ambient tenant 解析连接串；`DatabasePerTenant` 租户缺连接串时抛错，绝不回落到共享库。由于全局过滤器不管 `SaveChanges` 与批量，`AtriumDbContext` 在调用基类保存前统一走 change tracker，完成租户归属赋值、审计列落写（并显式标脏，否则不会进 `SET`）与跨租户写拒绝（`AtriumTenantIsolationException`）；链式写侧由 `AuditValue` 逐列承担同一规则。测试覆盖读、链式更新/删除、跟踪 insert/update、`UpdateRange` 批量、host 与租户作用域、以及每租户独立库路由。
 
-跨租户的系统工作（开通、迁移、host 管理）走 `Atrium.QuickSql` 的 `IAtriumCrossTenantScope`：必须给出用途字符串，进入时写一条 warning 级审计日志，工作运行在一个专用 DI scope 上——该 scope 的 ORM 在构建时既没挂租户过滤器也没有写闸，所以语句仍要自己点名目标租户；重复进入当场拒绝，退出后普通 scope 的过滤照旧。测试覆盖跨租户读、写闸挂起、嵌套拒绝与未知租户 fail-closed。
+跨租户的系统工作（开通、迁移、host 管理）走 `Atrium.QuickSql` 的 `IAtriumCrossTenantScope`，两个入口语义不同、不要混用：
+
+- `RunAsync(purpose, …)` 是**唯一**挂起隔离的入口。必须给出用途字符串，进入时写一条 warning 级审计日志，工作运行在一个专用 DI scope 上——该 scope 的 ORM 在构建时既没挂租户过滤器也没有写闸，所以语句仍要自己点名目标租户；重复进入当场拒绝，退出后普通 scope 的过滤照旧。
+- `RunForTenantAsync(purpose, tenant, …)` 是**按单租户**的受控入口：它先从登记的 `ITenantStore` 水合租户记录（因此 `DatabasePerTenant` 能正确路由，未登记租户当场 fail-closed），但**保留**强制租户过滤器与写闸——名字里的"for one tenant"就是它的能力边界。此前这个重载直接转调 `RunAsync`，于是共享库上"为某租户跑一段活"实际拿到的是主机库上无过滤无守卫的 ORM；这个语义已修正并有用例钉住（租户内作业只能看见该租户的行）。
+
+测试覆盖跨租户读、写闸挂起、嵌套拒绝、未知租户 fail-closed、以及租户 scope 的隔离保持。
 
 仍未闭合的是原生 SQL 本身：它不继承任何过滤器，已有测试把这条边界固定下来（未带租户谓词的 `UPDATE` 会跨租户生效）。框架口径因此是——触碰租户表的手写语句必须自带 `TenantId` 参数化谓词，跨租户需求一律改走上面的受控 scope，而不是复用普通租户仓储。
 

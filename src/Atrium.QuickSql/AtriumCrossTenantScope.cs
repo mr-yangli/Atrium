@@ -64,13 +64,15 @@ public sealed class AtriumCrossTenantScope(
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    async ValueTask<T> RunForTenantAsync<T>(
+    public async ValueTask<T> RunForTenantAsync<T>(
         string purpose,
         TenantInfo tenant,
         Func<IAtriumCrossTenantSession, CancellationToken, ValueTask<T>> action,
         CancellationToken cancellationToken)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(purpose);
         ArgumentNullException.ThrowIfNull(tenant);
+        ArgumentNullException.ThrowIfNull(action);
         var store = services.GetService<ITenantStore>();
         var registered = store is null
             ? tenant
@@ -79,14 +81,23 @@ public sealed class AtriumCrossTenantScope(
 
         var currentTenant = services.GetRequiredService<ICurrentTenant>();
 
+        // This overload deliberately does not enter the cross-tenant flow. Doing so suspended the tenant
+        // filter and the write guard, which turned "act for tenant X" into unscoped host-wide access on a
+        // shared database. The unscoped path is RunAsync, which logs a warning and refuses re-entry.
+        logger.LogInformation(
+            "Tenant-scoped data access started for tenant {TenantKey}: {Purpose}.",
+            registered.Key,
+            purpose);
+
         // Routing happens while the ORM is built, so the tenant is applied before the scope is created.
         using (currentTenant.Change(registered))
         {
-            logger.LogWarning(
-                "Cross-tenant data access started for tenant {TenantKey}: {Purpose}.",
-                registered.Key,
-                purpose);
-            return await RunAsync(purpose, action, cancellationToken).ConfigureAwait(false);
+            using var scope = services.CreateScope();
+            return await action(
+                new Session(
+                    scope.ServiceProvider.GetRequiredService<QuickSqlOrm>(),
+                    scope.ServiceProvider),
+                cancellationToken).ConfigureAwait(false);
         }
     }
 

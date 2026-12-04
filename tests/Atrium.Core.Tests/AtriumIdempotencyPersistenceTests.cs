@@ -124,6 +124,42 @@ public sealed class AtriumIdempotencyPersistenceTests : IDisposable
     }
 
     [Fact]
+    public async Task PreCommitWorkDoesNotReplayTheCompletionParticipant()
+    {
+        using var provider = await BuildProviderAsync(_database);
+        using var scope = provider.CreateScope();
+        var services = scope.ServiceProvider;
+        var orm = services.GetRequiredService<QuickSqlOrm>();
+        var manager = services.GetRequiredService<IAtriumUnitOfWorkManager>();
+        var store = services.GetRequiredService<IAtriumIdempotencyStore>();
+        await using var context = new TestDataDbContext(orm, services);
+        var expires = DateTimeOffset.UtcNow.AddMinutes(5);
+        var fingerprint = Fingerprint("pre-commit");
+        var acquired = await store.TryAcquireAsync("tenant:1", "create", "key-9", fingerprint, expires, default);
+
+        await using (var unitOfWork = manager.Begin())
+        {
+            unitOfWork.Enlist(context);
+            context.Docs.Add(new TestDoc { Title = "with-event" });
+            await store.CompleteAsync(
+                "tenant:1", "create", "key-9", acquired.LeaseId!, CreateResponse("pre-commit"), expires, default);
+
+            // A before-commit callback (which is what a domain event publish installs) makes the unit of
+            // work save its participants a second time. The completion update is one-shot: replaying it
+            // finds the row already Completed, reports zero affected rows, and used to roll back a business
+            // write that was perfectly fine while leaving the key claimed.
+            unitOfWork.AddPreCommit(static _ => ValueTask.CompletedTask);
+            await unitOfWork.CommitAsync();
+        }
+
+        using var verifyScope = provider.CreateScope();
+        var replay = await verifyScope.ServiceProvider.GetRequiredService<IAtriumIdempotencyStore>()
+            .TryAcquireAsync("tenant:1", "create", "key-9", fingerprint, expires, default);
+        Assert.Equal(AtriumIdempotencyAcquisitionStatus.Replay, replay.Status);
+        Assert.Equal(["with-event"], await ReadTitlesAsync(provider));
+    }
+
+    [Fact]
     public async Task Rollback_KeepsBothTheBusinessWriteAndTheCompletionUncommitted()
     {
         using var provider = await BuildProviderAsync(_database);

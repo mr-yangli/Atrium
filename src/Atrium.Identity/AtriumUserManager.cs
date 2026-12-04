@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using Atrium.Authorization;
 using Atrium.Id;
 using Atrium.MultiTenancy;
 using Atrium.Results;
@@ -13,7 +14,8 @@ public sealed class AtriumUserManager(
     IAtriumPasswordPolicy policy,
     IAtriumIdGenerator ids,
     ICurrentTenant currentTenant,
-    TimeProvider clock) : IAtriumUserManager
+    TimeProvider clock,
+    IAtriumPermissionCacheInvalidator cache) : IAtriumUserManager
 {
     public async ValueTask<AtriumResult<AtriumUser>> CreateAsync(
         string userName,
@@ -143,8 +145,22 @@ public sealed class AtriumUserManager(
             return NotFound();
         }
 
-        if (hasher.Verify(currentPassword, user.PasswordHash) == AtriumPasswordVerifyResult.Failure)
+        // This endpoint verifies a password, so it is a guessing surface just like sign-in. Skipping the
+        // lockout and enabled checks here would leave the first one bypassable by anyone who knows an id.
+        if (user.IsLockedOut(clock.GetUtcNow().UtcDateTime))
         {
+            return AtriumResult.Failure(new AtriumError("Identity.LockedOut", "This account is temporarily locked."));
+        }
+
+        if (!user.IsEnabled)
+        {
+            return AtriumResult.Failure(new AtriumError("Identity.Disabled", "This account is disabled."));
+        }
+
+        var verified = hasher.Verify(currentPassword, user.PasswordHash);
+        if (verified == AtriumPasswordVerifyResult.Failure)
+        {
+            await RecordFailedAccessAsync(user, cancellationToken).ConfigureAwait(false);
             return AtriumResult.Failure(
                 new AtriumError("Identity.InvalidCurrentPassword", "The current password is incorrect."));
         }
@@ -159,6 +175,8 @@ public sealed class AtriumUserManager(
         // A password change must end other sessions, and the stamp is what refresh checks against.
         user.SecurityStamp = AtriumIdentityText.RandomToken(options.Value.PasswordSaltSize);
         user.ConcurrencyStamp = AtriumIdentityText.RandomToken(options.Value.PasswordSaltSize);
+        user.AccessFailedCount = 0;
+        user.LockoutEnd = null;
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         return AtriumResult.Success();
     }
@@ -188,6 +206,13 @@ public sealed class AtriumUserManager(
 
         user.ConcurrencyStamp = AtriumIdentityText.RandomToken(options.Value.PasswordSaltSize);
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        if (!isEnabled)
+        {
+            // A stamp rotation ends sessions, but the effective permission set is cached per subject and
+            // outlives the stamp; disabling must drop it, not wait for the entry to expire.
+            await InvalidateSubjectAsync(userId, cancellationToken).ConfigureAwait(false);
+        }
+
         return AtriumResult.Success();
     }
 
@@ -244,8 +269,14 @@ public sealed class AtriumUserManager(
         db.Users.Remove(user);
         user.ConcurrencyStamp = AtriumIdentityText.RandomToken(options.Value.PasswordSaltSize);
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        await InvalidateSubjectAsync(userId, cancellationToken).ConfigureAwait(false);
         return AtriumResult.Success();
     }
+
+    ValueTask InvalidateSubjectAsync(long userId, CancellationToken cancellationToken)
+        => cache.InvalidateUserAsync(
+            userId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            cancellationToken);
 
     async Task RecordFailedAccessAsync(AtriumUser user, CancellationToken cancellationToken)
     {

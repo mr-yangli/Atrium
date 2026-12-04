@@ -70,7 +70,10 @@ public sealed class AtriumPermissionChecker(
     {
         var userId = currentUser.IsAuthenticated ? currentUser.Id : null;
         var tenantId = currentTenant.Id;
-        var cached = await cache.GetAsync(tenantId, userId, cancellationToken).ConfigureAwait(false);
+        // The epoch is read once and reused for the write below, so a revocation that lands while this
+        // evaluation is running cannot be undone by the answer that was computed against the old state.
+        var epoch = await cache.GetEpochAsync(tenantId, cancellationToken).ConfigureAwait(false);
+        var cached = await cache.GetAsync(tenantId, userId, epoch, cancellationToken).ConfigureAwait(false);
         if (cached is not null)
         {
             return cached;
@@ -113,7 +116,7 @@ public sealed class AtriumPermissionChecker(
             }
         }
 
-        await cache.SetAsync(tenantId, userId, granted, cancellationToken).ConfigureAwait(false);
+        await cache.SetAsync(tenantId, userId, epoch, granted, cancellationToken).ConfigureAwait(false);
         return granted;
     }
 }

@@ -47,8 +47,9 @@ public static class AtriumDbMigrator
 
         var executed = new List<string>();
         var skipped = 0;
-        foreach (var tenantId in settings.TenantTargets)
+        foreach (var target in await ResolveTargetsAsync(services, settings, cancellationToken).ConfigureAwait(false))
         {
+            var tenantId = target?.Id;
             var plan = Plan(services, cancellationToken);
             foreach (var (name, version) in plan)
             {
@@ -65,7 +66,7 @@ public static class AtriumDbMigrator
                 // a tenant's rows into whichever database the ambient context pointed at beforehand.
                 using var principal = provider.GetService<IAtriumExecutionContext>()
                     ?.Set(AtriumExecutionPrincipal.System(settings.SystemPrincipalName));
-                using var tenant = provider.GetService<ICurrentTenant>()?.Change(tenantId);
+                using var tenant = provider.GetService<ICurrentTenant>()?.Change(target);
 
                 var runner = provider.GetRequiredService<DataSeedRunner>();
                 var unitOfWorkManager = provider.GetRequiredService<IAtriumUnitOfWorkManager>();
@@ -101,6 +102,59 @@ public static class AtriumDbMigrator
         }
 
         return new AtriumMigrationReport(schemaSynced, executed, skipped);
+    }
+
+    /// <summary>
+    /// Turns the requested tenant identifiers into tenant records, because connection routing reads the
+    /// ambient <see cref="TenantInfo"/> and a record built from an identifier alone carries no storage mode.
+    /// Seeding a DatabasePerTenant tenant by id alone would write its rows and its version records into the
+    /// host database while reporting success.
+    /// </summary>
+    static async ValueTask<IReadOnlyList<TenantInfo?>> ResolveTargetsAsync(
+        IServiceProvider services,
+        AtriumMigrationOptions settings,
+        CancellationToken cancellationToken)
+    {
+        if (settings.TenantTargets.Count == 0)
+        {
+            return [];
+        }
+
+        ITenantStore? store = null;
+        if (settings.TenantTargets.Any(static id => id is not null))
+        {
+            // The tenant registry lives in the host database, so it is read from its own scope before any
+            // tenant-scoped scope is created.
+            using var registry = services.CreateScope();
+            store = registry.ServiceProvider.GetService<ITenantStore>();
+        }
+
+        var targets = new List<TenantInfo?>(settings.TenantTargets.Count);
+        foreach (var tenantId in settings.TenantTargets)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (tenantId is null)
+            {
+                targets.Add(null);
+                continue;
+            }
+
+            if (store is null)
+            {
+                // No registry means nothing to route by, so every tenant shares the host database. The
+                // identifier stands in for key and name, which only ever appear in logs and audit rows.
+                var label = tenantId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                targets.Add(new TenantInfo(tenantId.Value, label, label));
+                continue;
+            }
+
+            targets.Add(await store.FindByIdAsync(tenantId.Value, cancellationToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException(
+                    $"Tenant {tenantId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)} is not "
+                    + "registered, so the migration cannot decide which database it belongs in."));
+        }
+
+        return targets;
     }
 
     static IReadOnlyList<(string Name, string? Version)> Plan(IServiceProvider services, CancellationToken cancellationToken)

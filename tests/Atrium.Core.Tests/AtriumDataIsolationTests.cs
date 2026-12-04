@@ -595,4 +595,28 @@ public sealed class AtriumDataIsolationTests : IDisposable
 
     [DependsOn(typeof(AtriumQuickSqlModule), typeof(AtriumMultiTenancyModule))]
     sealed class DataHostModule : AtriumModule;
+
+    [Fact]
+    public async Task TenantScopedSessionKeepsIsolation()
+    {
+        using var provider = await BuildProviderAsync();
+        await InsertAsync(provider, 1, "owned-by-one");
+        await InsertAsync(provider, 3, "owned-by-three");
+
+        var tenantOne = await RequireTenantAsync(provider, 1);
+        var scope = provider.GetRequiredService<IAtriumCrossTenantScope>();
+        var titles = await scope.RunForTenantAsync<string[]>(
+            "per-tenant-job",
+            tenantOne,
+            async (session, _) =>
+            {
+                var rows = await session.Orm.Select<TestDoc>().ToListAsync();
+                return rows.Select(static row => row.Title).ToArray();
+            });
+
+        // This overload used to enter the unscoped flow, which suspended both the mandatory tenant filter and
+        // the write guard — a job named "for one tenant" could read and rewrite every tenant's rows. Only
+        // RunAsync may do that, and it logs a warning when it does.
+        Assert.Equal(["owned-by-one"], titles);
+    }
 }

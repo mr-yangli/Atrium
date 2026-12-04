@@ -239,8 +239,18 @@ public sealed class AtriumQuickSqlIdempotencyStore(
 
     sealed class CompletionParticipant(QuickSqlOrm orm, CompletionSnapshot snapshot) : IAtriumUnitOfWorkParticipant
     {
+        bool _written;
+
         public async ValueTask SaveChangesAsync(CancellationToken cancellationToken)
         {
+            if (_written)
+            {
+                // A unit of work saves again when pre-commit work (a domain event drain, for instance)
+                // needs flushing, and this participant is one-shot: the second pass would find the row
+                // already Completed, see zero affected rows, and roll back a business write that was fine.
+                return;
+            }
+
             var affected = await WriteCompletionAsync(orm, snapshot, cancellationToken).ConfigureAwait(false);
             if (affected == 0)
             {
@@ -248,6 +258,8 @@ public sealed class AtriumQuickSqlIdempotencyStore(
                 // completion record that was not actually written.
                 throw new AtriumIdempotencyStoreUnavailableException("The idempotency lease is no longer valid.");
             }
+
+            _written = true;
         }
 
         public ValueTask RollbackAsync(CancellationToken cancellationToken)

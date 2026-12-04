@@ -36,12 +36,26 @@ public interface IAtriumCrossTenantScope
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Same as <see cref="RunAsync(string,Func{IAtriumCrossTenantSession,CancellationToken,ValueTask},CancellationToken)"/>,
-    /// but routed to one tenant's dedicated database. The tenant must exist in the registered tenant store.
+    /// Runs work scoped to one tenant: the tenant filter and the write guard stay in force, so only that
+    /// tenant's rows are reachable, and a dedicated database is selected when the tenant has one. The tenant
+    /// must exist in the registered tenant store.
     /// </summary>
+    /// <remarks>
+    /// This is not the unscoped escape hatch. Suspending isolation is what
+    /// <see cref="RunAsync(string,Func{IAtriumCrossTenantSession,CancellationToken,ValueTask},CancellationToken)"/>
+    /// is for, and it says so in the log; naming this one "cross tenant" while it kept the filter would have
+    /// been the other way round, so the distinction is written here rather than inferred from the name.
+    /// </remarks>
     ValueTask RunForTenantAsync(
         string purpose,
         TenantInfo tenant,
         Func<IAtriumCrossTenantSession, CancellationToken, ValueTask> action,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Runs tenant-scoped work and returns its result.</summary>
+    ValueTask<T> RunForTenantAsync<T>(
+        string purpose,
+        TenantInfo tenant,
+        Func<IAtriumCrossTenantSession, CancellationToken, ValueTask<T>> action,
         CancellationToken cancellationToken = default);
 }
