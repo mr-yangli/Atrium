@@ -4,7 +4,6 @@ using Microsoft.Extensions.Primitives;
 using Atrium.MultiTenancy;
 
 using Atrium.Conventions;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Atrium.AspNetCore.MultiTenancy;
 

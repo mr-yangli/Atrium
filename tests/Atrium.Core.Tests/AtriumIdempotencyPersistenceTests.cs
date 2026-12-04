@@ -92,6 +92,31 @@ public sealed class AtriumIdempotencyPersistenceTests : IDisposable
         Assert.NotNull(again.RetryAfter);
     }
 
+
+    [Fact]
+    public async Task ReleaseFreesTheKeyForImmediateRetry()
+    {
+        using var provider = await BuildProviderAsync(_database);
+        using var scope = provider.CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<IAtriumIdempotencyStore>();
+        var expires = DateTimeOffset.UtcNow.AddMinutes(5);
+        var fingerprint = Fingerprint("released");
+
+        var acquired = await store.TryAcquireAsync("tenant:1", "create", "key-7", fingerprint, expires, default);
+        Assert.Equal(AtriumIdempotencyAcquisitionStatus.Acquired, acquired.Status);
+
+        // A failed attempt leaves nothing replayable, so holding the key for the whole lease punishes the
+        // caller for a failure the provider itself observed.
+        await store.ReleaseAsync("tenant:1", "create", "key-7", acquired.LeaseId!, default);
+
+        var retried = await store.TryAcquireAsync("tenant:1", "create", "key-7", fingerprint, expires, default);
+        Assert.Equal(AtriumIdempotencyAcquisitionStatus.Acquired, retried.Status);
+
+        // A stale release must not disturb the claim that is now current.
+        await store.ReleaseAsync("tenant:1", "create", "key-7", acquired.LeaseId!, default);
+        var stillHeld = await store.TryAcquireAsync("tenant:1", "create", "key-7", fingerprint, expires, default);
+        Assert.Equal(AtriumIdempotencyAcquisitionStatus.InProgress, stillHeld.Status);
+    }
     [Fact]
     public async Task Commit_CompletesTheKeyTogetherWithTheBusinessWrite()
     {

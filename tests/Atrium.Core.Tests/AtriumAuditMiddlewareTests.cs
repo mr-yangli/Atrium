@@ -7,7 +7,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using QuickSql;
 using QuickSql.Schema;
-using Atrium.AspNetCore;
 using Atrium.AspNetCore.AuditLogging;
 using Atrium.AuditLogging;
 using Atrium.Identity;

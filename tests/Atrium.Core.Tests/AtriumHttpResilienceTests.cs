@@ -348,6 +348,30 @@ public sealed class TestIdempotencyStore : IAtriumIdempotencyStore
         }
     }
 
+    public ValueTask ReleaseAsync(
+        string partitionKey,
+        string operation,
+        string idempotencyKey,
+        string leaseId,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var key = ComposeKey(partitionKey, operation, idempotencyKey);
+        lock (sync)
+        {
+            // Same rule as the real store: only the holder of the lease may drop it, so a losing retry
+            // cannot clear the record of a request that is still running or already finished.
+            if (entries.TryGetValue(key, out var entry)
+                && entry.Response is null
+                && string.Equals(entry.LeaseId, leaseId, StringComparison.Ordinal))
+            {
+                entries.Remove(key);
+            }
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
     public ValueTask CompleteAsync(
         string partitionKey,
         string operation,

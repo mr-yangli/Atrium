@@ -110,6 +110,30 @@ public sealed class AtriumQuickSqlIdempotencyStore(
     }
 
     /// <inheritdoc />
+    public async ValueTask ReleaseAsync(
+        string partitionKey,
+        string operation,
+        string idempotencyKey,
+        string leaseId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(partitionKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(operation);
+        ArgumentException.ThrowIfNullOrWhiteSpace(idempotencyKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(leaseId);
+
+        // Scoped to the lease: a retry that lost the race must not delete the winner's row. The identifier
+        // is computed in memory first, because QuickSql cannot translate this helper inside a WHERE.
+        var id = ComputeId(partitionKey, operation, idempotencyKey);
+        await orm.Delete<AtriumIdempotencyRecord>()
+            .Where(record => record.Id == id
+                && record.LeaseId == leaseId
+                && record.Status == AtriumIdempotencyRecord.InProgress)
+            .ExecuteAffrowsAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
     public async ValueTask CompleteAsync(
         string partitionKey,
         string operation,

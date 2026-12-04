@@ -13,7 +13,10 @@ public sealed class AtriumSettingDefinitionContext
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentException.ThrowIfNullOrWhiteSpace(definition.Name);
-        if (_definitions.ContainsKey(definition.Name))
+        // Compared case-insensitively on purpose: MySQL and OceanBase default to a case-insensitive
+        // collation, so two names differing only in casing would fold into one row and the loser of the
+        // pair would silently never apply.
+        if (_definitions.Keys.Any(existing => string.Equals(existing, definition.Name, StringComparison.OrdinalIgnoreCase)))
         {
             throw new InvalidOperationException(
                 $"The setting '{definition.Name}' is declared more than once. Names must be unique across providers.");

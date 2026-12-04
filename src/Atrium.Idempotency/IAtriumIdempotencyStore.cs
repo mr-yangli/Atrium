@@ -19,6 +19,18 @@ public interface IAtriumIdempotencyStore
         DateTimeOffset expiresAt,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Abandons an in-progress claim so the caller may retry immediately after a failure that left no
+    /// response to replay. A lease that no longer matches, or a record already completed, is ignored: the
+    /// completion of a request that did finish must never be undone by a losing retry.
+    /// </summary>
+    ValueTask ReleaseAsync(
+        string partitionKey,
+        string operation,
+        string idempotencyKey,
+        string leaseId,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Persists the response and completes the acquired key.</summary>
     /// <remarks>
     /// The provider must copy response data before returning and verify the lease ID. When an ambient

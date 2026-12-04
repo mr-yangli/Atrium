@@ -12,6 +12,13 @@ public sealed class AtriumDataSeedVersion
     [MaxLength(64)]
     public string Id { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Tenant the seed ran for, or null for the host scope. Versioned records are per tenant because a
+    /// shared database needs each new tenant to receive the migrations that ran before it existed; a single
+    /// global record would report the work as already done.
+    /// </summary>
+    public long? TenantId { get; set; }
+
     /// <summary>Contributor name as declared.</summary>
     [MaxLength(128)]
     public string Name { get; set; } = string.Empty;

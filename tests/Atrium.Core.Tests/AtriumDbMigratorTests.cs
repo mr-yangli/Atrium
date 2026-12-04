@@ -87,7 +87,7 @@ public sealed class AtriumDbMigratorTests : IDisposable
     }
 
     [Fact]
-    public async Task EachTenantTargetIsSeededSeparatelyAndVersionedOnce()
+    public async Task EachTenantTargetSeedsEveryContributorOnce()
     {
         using var provider = BuildProvider();
         var options = new AtriumMigrationOptions { TenantTargets = [null, 1, 2] };
@@ -96,9 +96,12 @@ public sealed class AtriumDbMigratorTests : IDisposable
         var report = await AtriumDbMigrator.RunAsync(provider, options, TestContext.Current.CancellationToken);
         Assert.Equal([null, 1L, 2L], TenantsSeen);
 
-        // The version store is host data, so a versioned contributor runs once overall while baselines run per target.
-        Assert.Equal(["baseline:baseline", "migrator-first:1", "migrator-second:1", "baseline:baseline", "baseline:baseline"], report.Executed);
-        Assert.Equal(4, report.Skipped);
+        // Versioned records carry the tenant, so every target runs every contributor once: a tenant
+        // onboarded after a versioned seed must still receive it, which a host-only record would report as
+        // already done.
+        Assert.Equal(9, report.Executed.Count);
+        Assert.Equal(0, report.Skipped);
+        Assert.Equal(3, report.Executed.Count(static key => key == "migrator-first:1"));
         Assert.Equal(3, Calls.Count(static name => name == "baseline"));
     }
 

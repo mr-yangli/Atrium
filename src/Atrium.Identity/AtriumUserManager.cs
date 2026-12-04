@@ -100,6 +100,10 @@ public sealed class AtriumUserManager(
             .ConfigureAwait(false);
         if (user is null)
         {
+            // Burn the same work a real verification would, otherwise a missing account answers in
+            // milliseconds and the endpoint becomes an account enumerator. The result is discarded: the
+            // caller gets the same error code either way.
+            _ = hasher.Verify(password, hasher.DummyHash);
             return InvalidCredentials();
         }
 
@@ -291,15 +295,34 @@ public sealed class AtriumUserManager(
     async Task RecordFailedAccessAsync(AtriumUser user, CancellationToken cancellationToken)
     {
         var settings = options.Value;
-        user.AccessFailedCount++;
-        if (settings.IsLockoutEnabled && user.AccessFailedCount >= settings.MaxFailedAccessAttempts)
+
+        // Tracked, not a set-based increment: the audit sink observes entity writes, and a
+        // failed sign-in is exactly the event a security review expects to find in the audit table. The
+        // concurrency token makes parallel guessing safe to retry, so no attempt is lost and the caller
+        // never sees an exception that is not its own problem.
+        for (var attempt = 0; ; attempt++)
         {
-            user.LockoutEnd = clock.GetUtcNow().UtcDateTime.Add(settings.LockoutDuration);
+            user.AccessFailedCount++;
+            if (settings.IsLockoutEnabled && user.AccessFailedCount >= settings.MaxFailedAccessAttempts)
+            {
+                user.LockoutEnd = clock.GetUtcNow().UtcDateTime.Add(settings.LockoutDuration);
+            }
+
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            catch (global::QuickSql.DbUpdateConcurrencyException exception) when (attempt < 2 && exception.DatabaseValues is { } database)
+            {
+                // Rebase on the value another writer committed rather than the one this scope read.
+                user.AccessFailedCount = Convert.ToInt32(
+                    database.TryGetValue(nameof(AtriumUser.AccessFailedCount), out var stored) ? stored : user.AccessFailedCount,
+                    System.Globalization.CultureInfo.InvariantCulture);
+                user.ConcurrencyStamp = AtriumIdentityText.RandomToken(settings.PasswordSaltSize);
+            }
         }
-
-        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
-
     async ValueTask<AtriumUser?> FindNormalizedAsync(string normalizedUserName, CancellationToken cancellationToken)
         => string.IsNullOrEmpty(normalizedUserName)
             ? null

@@ -21,4 +21,11 @@ public interface IAtriumPasswordHasher
 
     /// <summary>Verifies a password against a stored digest in constant time.</summary>
     AtriumPasswordVerifyResult Verify(string password, string storedHash);
+
+    /// <summary>
+    /// A digest of an unreachable password, produced with the configured work factor. Credential paths
+    /// verify against it when the account does not exist, so an unknown name and a wrong password cost the
+    /// same and the difference cannot be used to enumerate accounts.
+    /// </summary>
+    string DummyHash { get; }
 }

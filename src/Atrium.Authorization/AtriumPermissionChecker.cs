@@ -100,6 +100,11 @@ public sealed class AtriumPermissionChecker(
                 AtriumRoleNames.Read(currentUser),
                 names);
 
+            // Two passes, then subtract. Applying the states in provider order made a denial only absolute
+            // when the denying provider happened to run last, which is registration order — and with the
+            // convention scan ordering by type name, a host-added provider can now easily land after the
+            // user provider and silently re-grant what a per-user denial removed.
+            var denied = new HashSet<string>(StringComparer.Ordinal);
             foreach (var provider in _providers)
             {
                 var states = await provider.CheckAsync(context, cancellationToken).ConfigureAwait(false);
@@ -111,12 +116,13 @@ public sealed class AtriumPermissionChecker(
                             granted.Add(state.Key);
                             break;
                         case PermissionGrantState.Denied:
-                            // A denial is absolute, so a restrictive record can override a broader grant.
-                            granted.Remove(state.Key);
+                            denied.Add(state.Key);
                             break;
                     }
                 }
             }
+
+            granted.ExceptWith(denied);
         }
 
         await cache.SetAsync(tenantId, userId, epoch, granted, cancellationToken).ConfigureAwait(false);

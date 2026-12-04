@@ -26,7 +26,9 @@ public interface IAtriumSettingManager
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Writes an override at the deepest level the declaration allows for the ambient context.
+    /// Writes an override at the level the ambient context occupies: a host row with no tenant, a tenant row
+    /// inside a tenant. Subject rows are written only by <see cref="SetForUserAsync"/>, so an administrator
+    /// setting a default does not overwrite their own preference by accident.
     /// </summary>
     ValueTask SetAsync(string name, string value, CancellationToken cancellationToken = default);
 

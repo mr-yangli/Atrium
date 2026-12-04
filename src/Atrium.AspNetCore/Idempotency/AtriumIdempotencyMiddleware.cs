@@ -105,7 +105,9 @@ public sealed class AtriumIdempotencyMiddleware(
                     "The idempotent endpoint has no stable operation name within supported bounds.");
             }
 
-            var expiresAt = timeProvider.GetUtcNow() + settings.RetentionPeriod;
+            // The claim expires with the lease, not with the replay window: an interrupted request must
+            // free the key quickly, while a completed response stays replayable for the retention period.
+            var expiresAt = timeProvider.GetUtcNow() + settings.InProgressLease;
             AtriumIdempotencyAcquisition acquisition;
             try
             {
@@ -338,6 +340,15 @@ public sealed class AtriumIdempotencyMiddleware(
                 CryptographicOperations.ZeroMemory(body);
             }
         }
+        catch (Exception exception)
+        {
+            // Nothing completed, so there is nothing to replay. Free the key rather than making the client
+            // wait out a lease that no longer protects anything; the original exception is rethrown so the
+            // failure a caller sees is the endpoint's, not the release's.
+            await ReleaseQuietlyAsync(store, partitionKey, operation, idempotencyKey, leaseId, exception)
+                .ConfigureAwait(false);
+            throw;
+        }
         finally
         {
             response.Body = originalBody;
@@ -345,6 +356,31 @@ public sealed class AtriumIdempotencyMiddleware(
             {
                 CryptographicOperations.ZeroMemory(buffer.AsSpan());
             }
+        }
+    }
+
+    async Task ReleaseQuietlyAsync(
+        IAtriumIdempotencyStore store,
+        string partitionKey,
+        string operation,
+        string idempotencyKey,
+        string leaseId,
+        Exception cause)
+    {
+        try
+        {
+            await store.ReleaseAsync(partitionKey, operation, idempotencyKey, leaseId, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception releaseFailure)
+        {
+            // The key stays claimed until the lease expires, which is the old behaviour and strictly better
+            // than replacing the endpoint's exception with a storage error.
+            logger.LogError(
+                releaseFailure,
+                "The idempotency claim could not be released after {Exception}. TraceId: {TraceId}",
+                cause.GetType().Name,
+                operation);
         }
     }
 

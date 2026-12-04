@@ -13,6 +13,18 @@ public sealed class AtriumPasswordHasher(IOptions<AtriumIdentityOptions> options
     const string Scheme = "pbkdf2-sha256";
     const int Version = 1;
     static readonly char[] Separator = [';'];
+    string? _dummyHash;
+
+    /// <summary>
+    /// A digest of a value nobody can present, produced with the same parameters as a real hash.
+    /// </summary>
+    /// <remarks>
+    /// Credential endpoints verify against this when the account does not exist, so that "no such user"
+    /// cannot be distinguished from "wrong password" by response time. Without it, an unknown name returns
+    /// in milliseconds while a known one costs the full PBKDF2 work, which is an account list for anyone
+    /// who can measure.
+    /// </remarks>
+    public string DummyHash => _dummyHash ??= Hash("atrium-timing-equalization");
 
     /// <summary>Hashes a password with the configured version and iteration count, embedding both so an upgrade is detectable at verify time.</summary>
     public string Hash(string password)

@@ -150,9 +150,9 @@ public sealed class AtriumSettingManager(
     {
         var definition = definitions.Get(name);
         definition.Validate(value);
-        var (tenantId, userId) = WriteTarget(definition, currentUser.Id);
-        await store.SetAsync(name, value, tenantId, userId, cancellationToken).ConfigureAwait(false);
-        await InvalidateAsync(definition, tenantId, userId, cancellationToken).ConfigureAwait(false);
+        var tenantId = WriteTarget(definition);
+        await store.SetAsync(name, value, tenantId, null, cancellationToken).ConfigureAwait(false);
+        await InvalidateAsync(definition, tenantId, null, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -178,9 +178,9 @@ public sealed class AtriumSettingManager(
     public async ValueTask DeleteAsync(string name, CancellationToken cancellationToken = default)
     {
         var definition = definitions.Get(name);
-        var (tenantId, userId) = WriteTarget(definition, currentUser.Id);
-        await store.DeleteAsync(name, tenantId, userId, cancellationToken).ConfigureAwait(false);
-        await InvalidateAsync(definition, tenantId, userId, cancellationToken).ConfigureAwait(false);
+        var tenantId = WriteTarget(definition);
+        await store.DeleteAsync(name, tenantId, null, cancellationToken).ConfigureAwait(false);
+        await InvalidateAsync(definition, tenantId, null, cancellationToken).ConfigureAwait(false);
     }
 
     async ValueTask<string?> ResolveAsync(AtriumSettingDefinition definition, CancellationToken cancellationToken)
@@ -214,19 +214,18 @@ public sealed class AtriumSettingManager(
         return configured ?? definition.DefaultValue;
     }
 
-    (long? TenantId, string? UserId) WriteTarget(AtriumSettingDefinition definition, string? subjectId)
+    long? WriteTarget(AtriumSettingDefinition definition)
     {
         // The scope is a ceiling, not a target: the row lands at the level the caller is acting from, and a
-        // caller deeper than the declaration is refused. A host may still write the app-wide default of a
-        // user preference, which is the only way a fresh install gets a sensible starting value.
+        // caller deeper than the declaration is refused. A subject's own row is written only through
+        // SetForUserAsync, so an administrator setting a preference default does not silently rewrite their
+        // own row instead of the tenant-wide one.
         if (definition.Scope == AtriumSettingScope.Host && currentTenant.IsAvailable)
         {
             throw new AtriumSettingScopeException(definition.Name, definition.Scope);
         }
 
-        return definition.Scope == AtriumSettingScope.User && subjectId is not null
-            ? (currentTenant.Id, subjectId)
-            : (currentTenant.Id, null);
+        return currentTenant.Id;
     }
 
     string? SubjectId(AtriumSettingDefinition definition)

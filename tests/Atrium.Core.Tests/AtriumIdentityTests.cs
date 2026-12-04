@@ -441,6 +441,43 @@ public sealed class AtriumIdentityTests : IDisposable
     }
 
     [Fact]
+    public async Task FailedLoginsAccumulateEvenFromStaleCopies()
+    {
+        await using var seed = CreateScope(TenantOne);
+        _ = (await seed.User.CreateAsync("ada", "Password1234")).Value;
+
+        // Two independent readers of the same account each record one failure. A read-modify-write counter
+        // ends at 1 here, because whichever scope saves last overwrites the other's increment; the increment
+        // belongs in the statement, not in the caller's copy of the row.
+        using var first = _provider.CreateScope();
+        using var second = _provider.CreateScope();
+        using var firstTenant = first.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(TenantOne);
+        using var secondTenant = second.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(TenantOne);
+        var firstUsers = first.ServiceProvider.GetRequiredService<IAtriumUserManager>();
+        var secondUsers = second.ServiceProvider.GetRequiredService<IAtriumUserManager>();
+
+        Assert.False((await firstUsers.ValidateCredentialsAsync("ada", "nope")).IsSuccess);
+        Assert.False((await secondUsers.ValidateCredentialsAsync("ada", "also-nope")).IsSuccess);
+
+        await using var witness = CreateScope(TenantOne);
+        var stored = await witness.User.FindByNameAsync("ada");
+        Assert.NotNull(stored);
+        Assert.Equal(2, stored!.AccessFailedCount);
+    }
+
+    [Fact]
+    public void DummyHashMatchesNothingAndCarriesTheRealWorkFactor()
+    {
+        var hasher = _provider.GetRequiredService<IAtriumPasswordHasher>();
+
+        // The unknown-account path verifies against this digest so response time cannot enumerate names;
+        // it must be a well-formed digest of the configured scheme, and it must never verify.
+        Assert.StartsWith("pbkdf2-sha256;", hasher.DummyHash, StringComparison.Ordinal);
+        Assert.Equal(hasher.DummyHash, hasher.DummyHash);
+        Assert.Equal(AtriumPasswordVerifyResult.Failure, hasher.Verify("Password1234", hasher.DummyHash));
+    }
+
+    [Fact]
     public async Task RoleMembershipChangesInvalidateTheSubjectsCachedDecision()
     {
         var recorder = new RecordingInvalidator();

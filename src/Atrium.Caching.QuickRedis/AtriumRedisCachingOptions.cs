@@ -4,11 +4,23 @@ namespace Atrium.Caching.QuickRedis;
 public sealed class AtriumRedisCachingOptions
 {
     /// <summary>
-    /// Gets or sets the key prefix that namespaces every entry. Capacity and eviction are the server's
-    /// responsibility (<c>maxmemory</c> and policy), and <see cref="IAtriumCache.ClearAsync"/> only removes
-    /// keys under this prefix, so a shared database is never flushed wholesale.
+    /// The key prefix that namespaces every entry. Capacity and eviction are the server's responsibility
+    /// (<c>maxmemory</c> and policy), and <see cref="IAtriumCache.ClearAsync"/> only removes keys under this
+    /// prefix, so a shared database is never flushed wholesale.
     /// </summary>
-    public string KeyPrefix { get; set; } = "atrium:cache:";
+    /// <remarks>
+    /// Left unset, the prefix carries the entry assembly's name. A constant default would let two Atrium
+    /// applications pointing at one Redis database read each other's entries — same key shape, same JSON,
+    /// so one application would serve another's permission set, and either one's clear would drop the
+    /// other's keys.
+    /// </remarks>
+    public string? KeyPrefix { get; set; }
+
+    /// <summary>The prefix actually used, derived from the application name when unset.</summary>
+    public string ResolveKeyPrefix()
+        => !string.IsNullOrWhiteSpace(KeyPrefix)
+            ? KeyPrefix
+            : "atrium:" + (System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name ?? "app") + ":cache:";
 
     /// <summary>Gets or sets the SCAN page size used while removing keys by pattern.</summary>
     public int ScanPageSize { get; set; } = 500;
@@ -21,7 +33,7 @@ public sealed class AtriumRedisCachingOptions
 
     internal void Validate()
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(KeyPrefix);
+        ArgumentException.ThrowIfNullOrWhiteSpace(ResolveKeyPrefix());
         if (ScanPageSize is < 10 or > 10_000)
         {
             throw new ArgumentOutOfRangeException(nameof(ScanPageSize), ScanPageSize, "The scan page size must be between 10 and 10000.");

@@ -24,4 +24,5 @@ public sealed class AtriumIdentityDbContext(QuickSqlOrm orm, IServiceProvider se
 
     /// <summary>Refresh tokens, stored as digests only.</summary>
     public DbSet<AtriumRefreshToken> RefreshTokens => Set<AtriumRefreshToken>();
+
 }

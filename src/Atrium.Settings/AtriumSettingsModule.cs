@@ -1,7 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 using Atrium.Caching;
-using Atrium.Conventions;
 using Atrium.Modularity;
 using Atrium.MultiTenancy;
 using Atrium.Security;

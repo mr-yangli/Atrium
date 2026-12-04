@@ -2,7 +2,6 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 using Atrium.AspNetCore;
 using Atrium.Authorization;
 using Atrium.Modularity;
@@ -31,6 +30,44 @@ public sealed class AtriumAuthorizationTests
         // Two modules claiming the same name would make grant rows ambiguous.
         Assert.Throws<InvalidOperationException>(() =>
             new PermissionDefinitionManager([new OrdersPermissionProvider(), new OrdersPermissionProvider()]));
+    }
+
+    [Fact]
+    public async Task ADenialSurvivesAGrantingProviderRegisteredLast()
+    {
+        var store = new TestGrantStore();
+        store.Records.Add((null, UserPermissionValueProvider.ProviderName, "user-1", Refund, false));
+
+        // Before the checker collected grants and denials separately, the outcome depended on which
+        // provider ran last — and provider order is registration order, which the convention scan now
+        // decides by type name. A restrictive record must beat a grant no matter who speaks second.
+        using var provider = BuildProvider(store, services => services.AddSingleton<IPermissionValueProvider, GrantEverythingProvider>());
+        using var scope = provider.CreateScope();
+        var execution = scope.ServiceProvider.GetRequiredService<IAtriumExecutionContext>();
+        using (execution.Set(new AtriumExecutionPrincipal("user-1", "Ada")))
+        {
+            var checker = scope.ServiceProvider.GetRequiredService<IAtriumPermissionChecker>();
+            Assert.True(await checker.IsGrantedAsync(Manage));
+            Assert.False(await checker.IsGrantedAsync(Refund));
+        }
+    }
+
+    sealed class GrantEverythingProvider : IPermissionValueProvider
+    {
+        public string Name => "grant-all";
+
+        public ValueTask<IReadOnlyDictionary<string, PermissionGrantState>> CheckAsync(
+            PermissionCheckContext context,
+            CancellationToken cancellationToken)
+        {
+            var states = new Dictionary<string, PermissionGrantState>(StringComparer.Ordinal);
+            foreach (var name in context.PermissionNames)
+            {
+                states[name] = PermissionGrantState.Granted;
+            }
+
+            return ValueTask.FromResult<IReadOnlyDictionary<string, PermissionGrantState>>(states);
+        }
     }
 
     [Fact]
@@ -293,13 +330,16 @@ public sealed class AtriumAuthorizationTests
         }
     }
 
-    static ServiceProvider BuildProvider(IPermissionGrantStore store)
+    static ServiceProvider BuildProvider(IPermissionGrantStore store, Action<ServiceCollection>? configure = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IPermissionDefinitionProvider, OrdersPermissionProvider>();
         services.AddSingleton(store);
         services.AddAtriumApplication<AuthorizationHostModule>();
+        // Invoked after the module graph so an extra provider lands last in resolution order, which is the
+        // adversarial position for the denial test.
+        configure?.Invoke(services);
         return services.BuildServiceProvider();
     }
 

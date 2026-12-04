@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Atrium.AspNetCore;
 using Atrium.AspNetCore.Scalar.DependencyInjection;
 using Atrium.Identity;

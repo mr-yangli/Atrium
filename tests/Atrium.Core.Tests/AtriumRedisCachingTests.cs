@@ -181,6 +181,25 @@ public sealed class AtriumRedisCachingTests
     }
 
     [Fact]
+    public async Task LiteralPrefixesDoNotBecomeGlobPatterns()
+    {
+        await RedisTarget.SkipUnlessAvailableAsync();
+
+        var (redis, cache) = await CreateCacheAsync();
+        await using var _ = redis;
+
+        await cache.SetAsync("a*c", "one", TimeSpan.FromMinutes(1));
+        await cache.SetAsync("axc", "two", TimeSpan.FromMinutes(1));
+
+        // The caller means a literal prefix. Passing the metacharacter through would turn a narrow removal
+        // into a namespace-wide delete.
+        await cache.RemoveByPrefixAsync("a*");
+
+        Assert.Null(await cache.GetAsync<string>("a*c"));
+        Assert.NotNull(await cache.GetAsync<string>("axc"));
+    }
+
+    [Fact]
     public async Task CountersTtlAndExistenceFollowTheServer()
     {
         await RedisTarget.SkipUnlessAvailableAsync();

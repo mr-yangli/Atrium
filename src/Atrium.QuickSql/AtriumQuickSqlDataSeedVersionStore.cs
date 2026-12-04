@@ -9,7 +9,10 @@ namespace Atrium.QuickSql;
 
 /// <summary>QuickSql implementation of the versioned seed record store.</summary>
 [AtriumRegisterServices(ServiceLifetime.Scoped, Services = [typeof(IDataSeedVersionStore)])]
-public sealed class AtriumQuickSqlDataSeedVersionStore(QuickSqlOrm orm, TimeProvider timeProvider) : IDataSeedVersionStore
+public sealed class AtriumQuickSqlDataSeedVersionStore(
+    QuickSqlOrm orm,
+    TimeProvider timeProvider,
+    Atrium.MultiTenancy.ICurrentTenant? currentTenant = null) : IDataSeedVersionStore
 {
     /// <inheritdoc />
     public async ValueTask<bool> HasExecutedAsync(
@@ -41,15 +44,21 @@ public sealed class AtriumQuickSqlDataSeedVersionStore(QuickSqlOrm orm, TimeProv
         await orm.Insert(new AtriumDataSeedVersion
         {
             Id = id,
+            TenantId = currentTenant?.Id,
             Name = name,
             Version = version,
             ExecutedAt = timeProvider.GetUtcNow().UtcDateTime,
         }).ExecuteAffrowsAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    static string ComputeId(string name, string version)
+    string ComputeId(string name, string version)
     {
-        var bytes = Encoding.UTF8.GetBytes($"{name}\n{version}");
+        // The ambient tenant is part of the identity, so the same contributor+version may run once per tenant
+        // on a shared database instead of once forever.
+        var scope = currentTenant?.Id is { } tenant
+            ? tenant.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : "host";
+        var bytes = Encoding.UTF8.GetBytes($"{name}\n{version}\n{scope}");
         try
         {
             return Convert.ToHexString(SHA256.HashData(bytes));

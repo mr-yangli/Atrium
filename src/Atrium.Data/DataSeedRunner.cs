@@ -27,7 +27,9 @@ public sealed class DataSeedRunner(IDataSeedVersionStore versions)
             }
 
             var key = $"{contributor.Name}:{contributor.Version ?? "baseline"}";
-            if (!seen.Add(key))
+            // Upper-cased for the duplicate check because the record table folds casing under the default
+            // MySQL collation, where two contributors differing only by case would look like one.
+            if (!seen.Add(key.ToUpperInvariant()))
             {
                 throw new InvalidOperationException($"Data seed '{key}' is registered more than once.");
             }

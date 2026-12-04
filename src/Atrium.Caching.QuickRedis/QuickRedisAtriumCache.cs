@@ -32,6 +32,7 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
     readonly AtriumCacheSingleFlight _singleFlight = new();
     readonly string _prefix;
     readonly int _scanPageSize;
+    readonly bool _unlink;
 
     /// <summary>Creates a cache over one client, validating the namespace and scan options up front.</summary>
     public QuickRedisAtriumCache(IRedisClient redis, IOptions<AtriumRedisCachingOptions> options)
@@ -41,8 +42,9 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
         options.Value.Validate();
 
         _redis = redis;
-        _prefix = options.Value.KeyPrefix;
+        _prefix = options.Value.ResolveKeyPrefix();
         _scanPageSize = options.Value.ScanPageSize;
+        _unlink = options.Value.UseUnlink;
     }
 
     /// <inheritdoc />
@@ -103,14 +105,32 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
     public ValueTask RemoveAsync(string key, CancellationToken cancellationToken = default)
     {
         ThrowIfInvalidKey(key);
-        return InvokeAsync(_redis.DelAsync(_prefix + key), cancellationToken);
+        return DeleteKeysAsync([_prefix + key], cancellationToken);
     }
 
     /// <inheritdoc />
     public ValueTask RemoveByPrefixAsync(string prefix, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
-        return RemoveByPatternAsync(prefix + "*", cancellationToken);
+        // The caller means a literal prefix. Handing metacharacters through untouched would let a stored key
+        // containing * or ? widen the deletion across the namespace.
+        return RemoveByPatternAsync(EscapeGlob(prefix) + "*", cancellationToken);
+    }
+
+    static string EscapeGlob(string value)
+    {
+        var builder = new System.Text.StringBuilder(value.Length + 4);
+        foreach (var character in value)
+        {
+            if (character is '*' or '?' or '[' or ']' or '\\')
+            {
+                builder.Append('\\');
+            }
+
+            builder.Append(character);
+        }
+
+        return builder.ToString();
     }
 
     /// <inheritdoc />
@@ -401,13 +421,38 @@ public sealed class QuickRedisAtriumCache : IAtriumCache
         }
 
         // Keys are returned by SCAN already prefixed, so no prefix is added here.
-        await InvokeAsync(_redis.DelAsync([.. keys]), cancellationToken).ConfigureAwait(false);
+        await DeleteKeysAsync([.. keys], cancellationToken).ConfigureAwait(false);
     }
 
     static async ValueTask InvokeAsync(ValueTask<long> operation, CancellationToken cancellationToken)
     {
         _ = await operation.ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    async ValueTask DeleteKeysAsync(string[] keys, CancellationToken cancellationToken)
+    {
+        if (keys.Length == 0)
+        {
+            return;
+        }
+
+        if (!_unlink)
+        {
+            await _redis.DelAsync(keys, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            // UNLINK frees memory outside the command loop, which matters for the large sets an
+            // invalidation pattern can match. Cluster proxies sometimes refuse it.
+            await _redis.UnlinkAsync(keys).ConfigureAwait(false);
+        }
+        catch (NotSupportedException)
+        {
+            await _redis.DelAsync(keys, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     static void ThrowIfInvalidKey(string key) => ArgumentException.ThrowIfNullOrWhiteSpace(key);

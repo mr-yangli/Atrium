@@ -1,7 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Atrium.AspNetCore.Http;
-using Atrium.AspNetCore.MultiTenancy;
 using Atrium.AspNetCore.Security;
 using Atrium.Modularity;
 using Atrium.MultiTenancy;

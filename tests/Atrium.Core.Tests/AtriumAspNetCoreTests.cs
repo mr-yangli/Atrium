@@ -6,7 +6,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Atrium.AspNetCore;
 using Atrium.AspNetCore.Http;
-using Atrium.AspNetCore.Security;
 using Atrium.Authorization;
 using Atrium.Modularity;
 using Atrium.Results;

@@ -68,6 +68,17 @@ public sealed class AtriumSettingsTests : IDisposable
         }
     }
 
+
+    [Fact]
+    public void NamesDifferingOnlyByCaseAreRejected()
+    {
+        // MySQL and OceanBase fold case in their default collation, so admitting the pair would merge two
+        // settings into one row and the loser would silently never apply.
+        var context = new AtriumSettingDefinitionContext();
+        context.Add(new AtriumSettingDefinition { Name = "Ui.Theme" });
+
+        Assert.Throws<InvalidOperationException>(() => context.Add(new AtriumSettingDefinition { Name = "ui.theme" }));
+    }
     [Fact]
     public async Task DeclaredDefaultIsUsedWhenNothingOverrides()
     {
@@ -107,7 +118,7 @@ public sealed class AtriumSettingsTests : IDisposable
         await Scope(tenantId: 1).SetAsync("Ui.Theme", "light");
         Assert.Equal("light", await Scope(tenantId: 1, userId: "ada").GetAsync("Ui.Theme"));
 
-        await Scope(tenantId: 1, userId: "ada").SetAsync("Ui.Theme", "high-contrast");
+        await Scope(tenantId: 1, userId: "ada").SetForUserAsync("ada", "Ui.Theme", "high-contrast");
         Assert.Equal("high-contrast", await Scope(tenantId: 1, userId: "ada").GetAsync("Ui.Theme"));
         Assert.Equal("light", await Scope(tenantId: 1, userId: "grace").GetAsync("Ui.Theme"));
     }
@@ -200,11 +211,20 @@ public sealed class AtriumSettingsTests : IDisposable
     {
         // A single-tenant deployment has no tenant to key a subject row by, and refusing that read would
         // make user settings unusable outside a multi-tenant host.
-        await Scope(userId: "ada").SetAsync("Ui.Theme", "light");
+        await Scope(userId: "ada").SetForUserAsync("ada", "Ui.Theme", "light");
 
         Assert.Equal("light", await Scope(userId: "ada").GetAsync("Ui.Theme"));
         Assert.Equal("dark", await Scope(userId: "grace").GetAsync("Ui.Theme"));
         Assert.Equal("dark", await Scope().GetAsync("Ui.Theme"));
+    }
+
+    [Fact]
+    public async Task AnAuthenticatedSubjectCanStillSetTheTenantDefaultOfAPreference()
+    {
+        // The scope ceiling says who may change a setting; it must not decide that a logged-in
+        // caller can only ever write their own row, or nobody could give a preference a starting value.
+        await Scope(tenantId: 1, userId: "admin").SetAsync("Ui.Theme", "dark");
+        Assert.Equal("dark", await Scope(tenantId: 1, userId: "someone-else").GetAsync("Ui.Theme"));
     }
 
     [Fact]

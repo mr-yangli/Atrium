@@ -15,14 +15,20 @@ public sealed class AtriumIdempotencyOptions
     public long MaxResponseBodyBytes { get; set; } = 1024 * 1024;
 
     /// <summary>
-    /// Gets or sets how long the provider retains acquired and completed keys. The processing lease
-    /// must cover the maximum expected endpoint execution time.
+    /// How long an uncompleted claim blocks a retry. It must cover the slowest expected endpoint execution,
+    /// and nothing more: the previous single knob made a crashed request lock its own key for a full day
+    /// while the 409 told the client to come back in seconds.
     /// </summary>
+    public TimeSpan InProgressLease { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>How long a completed response stays replayable.</summary>
     public TimeSpan RetentionPeriod { get; set; } = TimeSpan.FromHours(24);
 
     internal bool IsValid()
         => MaxRequestBodyBytes is >= 1 and <= 64 * 1024 * 1024
             && MaxResponseBodyBytes is >= 1 and <= 64 * 1024 * 1024
             && RetentionPeriod >= TimeSpan.FromMinutes(1)
-            && RetentionPeriod <= TimeSpan.FromDays(7);
+            && RetentionPeriod <= TimeSpan.FromDays(7)
+            && InProgressLease >= TimeSpan.FromSeconds(1)
+            && InProgressLease <= RetentionPeriod;
 }

@@ -1,6 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Options;
 using Atrium.Caching;
 using Atrium.Modularity;
 using Xunit;
@@ -186,6 +184,20 @@ public sealed class AtriumCachingTests
             cache.SetAsync("b", 1, TimeSpan.Zero).AsTask());
     }
 
+
+    [Fact]
+    public void RedisNamespaceDefaultsToTheOwnPrefixOfTheApplication()
+    {
+        var options = new Atrium.Caching.QuickRedis.AtriumRedisCachingOptions();
+
+        // A constant default would let two applications on one Redis database serve each other entries with
+        // identical keys and identical shapes, and one clear would drop the neighbours.
+        Assert.StartsWith("atrium:", options.ResolveKeyPrefix(), StringComparison.Ordinal);
+        Assert.EndsWith(":cache:", options.ResolveKeyPrefix(), StringComparison.Ordinal);
+
+        options.KeyPrefix = "shop:";
+        Assert.Equal("shop:", options.ResolveKeyPrefix());
+    }
     [Fact]
     public async Task CountersAndTtlBehaveAsTheContractDocuments()
     {
