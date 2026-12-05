@@ -144,6 +144,94 @@ public sealed class AtriumAuditLoggingTests : IDisposable
     }
 
     [Fact]
+    public async Task ContributorFailureDoesNotLoseTheAuditRow()
+    {
+        using var scope = (await _providerTask).CreateScope();
+        var services = scope.ServiceProvider;
+        var query = services.GetRequiredService<IAtriumAuditLogQueryService>();
+
+        // One contributor that writes, one that throws. The trail matters more than either contribution, so a
+        // broken enrichment must not cost the row — and the contributor that ran first keeps its effect.
+        var audit = new AtriumAuditLogWriter(
+            services.GetRequiredService<global::QuickSql.QuickSqlOrm>(),
+            services.GetRequiredService<Atrium.Id.IAtriumIdGenerator>(),
+            services.GetRequiredService<IAtriumAuditValueRedactor>(),
+            services.GetRequiredService<Microsoft.Extensions.Options.IOptions<AtriumAuditLoggingOptions>>(),
+            services.GetService<IAtriumUnitOfWorkManager>(),
+            services.GetRequiredService<Atrium.Security.ICurrentUser>(),
+            services.GetRequiredService<Atrium.MultiTenancy.ICurrentTenant>(),
+            services.GetRequiredService<TimeProvider>(),
+            services.GetRequiredService<Atrium.Security.IAtriumCorrelationIdProvider>(),
+            [new EnrichingContributor(), new ThrowingContributor()],
+            services,
+            null);
+
+        // A non-HTTP operation: nobody named the action, so the contributors are the ones who can.
+        audit.BeginRequest(new AtriumAuditRequestInfo("POST", "/jobs/nightly-sync"));
+        await audit.SubmitAsync(
+            AtriumAuditResult.Success,
+            null,
+            TestContext.Current.CancellationToken);
+
+        var entry = Assert.Single(await query.FindAsync(
+            new AtriumAuditLogQuery(Action: EnrichingContributor.Label),
+            TestContext.Current.CancellationToken));
+        Assert.Contains("business-order", entry.ExtraProperties, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnApplicationLabelIsNotOverwrittenByAContributor()
+    {
+        using var scope = (await _providerTask).CreateScope();
+        var services = scope.ServiceProvider;
+        var query = services.GetRequiredService<IAtriumAuditLogQueryService>();
+
+        var audit = new AtriumAuditLogWriter(
+            services.GetRequiredService<global::QuickSql.QuickSqlOrm>(),
+            services.GetRequiredService<Atrium.Id.IAtriumIdGenerator>(),
+            services.GetRequiredService<IAtriumAuditValueRedactor>(),
+            services.GetRequiredService<Microsoft.Extensions.Options.IOptions<AtriumAuditLoggingOptions>>(),
+            services.GetService<IAtriumUnitOfWorkManager>(),
+            services.GetRequiredService<Atrium.Security.ICurrentUser>(),
+            services.GetRequiredService<Atrium.MultiTenancy.ICurrentTenant>(),
+            services.GetRequiredService<TimeProvider>(),
+            services.GetRequiredService<Atrium.Security.IAtriumCorrelationIdProvider>(),
+            [new RenamingContributor()],
+            services,
+            null);
+
+        audit.SetAction("orders.keep-me");
+        await audit.SubmitAsync(AtriumAuditResult.Success, null, TestContext.Current.CancellationToken);
+
+        Assert.Single(await query.FindAsync(
+            new AtriumAuditLogQuery(Action: "orders.keep-me"),
+            TestContext.Current.CancellationToken));
+    }
+
+    sealed class EnrichingContributor : IAtriumAuditLogContributor
+    {
+        internal const string Label = "contributed.action";
+
+        public void Contribute(AtriumAuditLogContributionContext context)
+        {
+            context.Record.Action = Label;
+            context.Record.ExtraProperties = """{"business-order":"SO-1042"}""";
+        }
+    }
+
+    sealed class ThrowingContributor : IAtriumAuditLogContributor
+    {
+        public void Contribute(AtriumAuditLogContributionContext context)
+            => throw new InvalidOperationException("the enrichment itself failed");
+    }
+
+    sealed class RenamingContributor : IAtriumAuditLogContributor
+    {
+        public void Contribute(AtriumAuditLogContributionContext context)
+            => context.Record.Action = "contributor.overwrote.the.label";
+    }
+
+    [Fact]
     public async Task EntriesAreScopedToTheAmbientTenant()
     {
         var acme = new TenantInfo(1, "acme", "Acme");
@@ -289,6 +377,8 @@ public sealed class AtriumAuditLoggingTests : IDisposable
             new HostTenant(),
             TimeProvider.System,
             new AtriumCorrelationIdProvider(),
+            [],
+            null!,
             null);
 
         // Capture is off, so no ORM is ever touched and no identifier is consumed.

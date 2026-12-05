@@ -8,7 +8,7 @@ namespace Atrium.Identity;
 /// <summary>A framework-owned account, independent of ASP.NET Core Identity.</summary>
 [Table("AtriumUser")]
 [Index(nameof(OwnerKey), nameof(NormalizedUserName), IsUnique = true)]
-public sealed class AtriumUser : IFullAudited, ITenantEntity
+public sealed class AtriumUser : IEntity<long>, IFullAudited, ITenantEntity
 {
     /// <summary>QuickId assigned identifier.</summary>
     [Key]

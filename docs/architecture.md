@@ -489,10 +489,10 @@ if (args.Contains("migrate"))
 
 - **排序传字符串**（`"Title desc, Id asc"`），不接 `Func<IQueryable<T>, IOrderedQueryable<T>>`：QuickSql 的查询是表达式链，没有 `IQueryable` 实现可交给调用方。需要更强表达力时用 `Query()` 拿 `IQuery<TEntity>` 自己串——这颗口就是 ABP 的 `GetQueryable()/WithDetails()` 的对应物。
 - **没有 `includeDetails`**：导航包含是每查询的知诀，仓储层无法泛化决定；要显式加载就在 `Query()` 上 `Load(...)`。
-- **没有 `IRepository<TEntity>`（object 键）**：装箱键会让 `long` 与 `int` 的相等判断静默失效，也让 ORM 参数类型与列类型不再一致。键类型从 `IEntity<TKey>` 上来，声明不了键的实体就不发仓储（用例断言 `RepoLoose` 不在登记报告里）。
+- **`IRepository<TEntity>` 是「不带键」的单泛型别名，不是 ABP 的 object 键版**：ABP 让 `IRepository<TEntity> : IRepository<TEntity, object>`，键以 `object` 进出——装箱之后 `long` 与 `int` 的相等判断静默失效，ORM 参数类型也与列不再一致。Atrium 保住注入的顺手（`IRepository<Order>` 可直接注入），但形状是去掉按键的成员：写操作按实例、列表/计数/`Query()` 都在，`GetAsync(key)` 仍走 `IRepository<TEntity, TKey>`。键类型只从 `IEntity<TKey>` 上取，没有键声明的实体一律不发仓储（用例断言 `RepoLoose` 不在登记报告里）。
 - **硬删不开放**：QuickSql 的删除链不暴露「只跳过软删过滤器」的口子（`IDelete<T>` 只有 `Where/SplitTable`），置标志是它的改写语义；真要清行是 §11.7 保留清理在跨租户会话里做的事，不在仓储上开一个实现不了的成员。
 
-语义与框架既有规矩咬合的地方（各有用例）：读写一律走会话的跟踪集，所以强制租户过滤、软删改写、审计戳、乐观并发、实体变更行全部继续生效；`autoSave: false` 且开着工作单元时写入挂在单元上（仓储会把自己所属的会话 `Enlist` 进去，否则挂起的改动会在提交时被丢掉——这条是测试逼出来的），没有工作单元则立即保存；`GetAsync` 找不到抛 `AtriumEntityNotFoundException`（消息只说实体与键，不说租户或软删，避免把边界信息泄露给请求方），`FindAsync` 返回 null；`UpdateAsync` 先取 `Entry` 让未跟踪实例当场被库拒绝，而不是写空一份或复制一行。仓储类不封 `sealed`，聚合需要额外方法时按 ABP 的习惯继承默认实现。
+语义与框架既有规矩咬合的地方（各有用例）：读写一律走会话的跟踪集，所以强制租户过滤、软删改写、审计戳、乐观并发、实体变更行全部继续生效；`autoSave: false` 且开着工作单元时写入挂在单元上（仓储会把自己所属的会话 `Enlist` 进去，否则挂起的改动会在提交时被丢掉——这条是测试逼出来的），没有工作单元则立即保存；`GetAsync` 找不到抛 `AtriumEntityNotFoundException`（消息只说实体与键，不说租户或软删，避免把边界信息泄露给请求方），`FindAsync` 返回 null；`UpdateAsync` 先取 `Entry` 让未跟踪实例当场被库拒绝，而不是写空一份或复制一行。框架自身的实体也声明了 `IEntity<TKey>`（`AtriumUser`/`AtriumRole`/`AtriumUserRole`/`AtriumPermissionGrantRow`/`AtriumRefreshToken`/`AtriumSettingRecord`/审计根行/`AtriumIdempotencyRecord`/`AtriumDataSeedVersion`/`AtriumSqlMigrationRun`），所以宿主可以按 ABP 的习惯注入 `IRepository<AtriumUser, long>` 扩展身份查询，而不用绕开租户过滤与审计戳去摸会话。键列不是 `Id` 的表（如保留租约以 `Name` 为主键）刻意不实现 `IEntity<>`：那个接口承诺的是一个名为 `Id` 的单一主键，硬套会让默认仓储的按键方法指错列。用例 `FrameworkEntitiesPublishRepositoriesToo` 钉住这条。，聚合需要额外方法时按 ABP 的习惯继承默认实现。
 
 **ORM 可由配置注册**：`Atrium:QuickSql` 里给出 `DbKind` 与 `ConnectionString`（或 `ConnectionStringName` 指向 `ConnectionStrings:`），`AtriumQuickSqlModule` 就完成注册，常规部署不再写任何数据访问代码；`SchemaSync` / `ForceSchemaSync` / `CommandTimeoutSeconds` 同样可配。命名了 `DbKind` 却没给连接串时在组合期报错，而不是让几层之外的 QuickSql 抛“连接串为空”。宿主自己调用 `AddAtriumQuickSqlOrm(...)` 时以宿主为准——模块只在尚无人注册 `QuickSqlOrm` 时才补。仍留在代码里的是只有代码能产出的东西：`IAtriumEntityTypeCreatedHandler`、软删除谓词、每实体的 `ConfigureContract`。
 
@@ -871,7 +871,9 @@ QuickJob 当前默认 `InMemoryJobStore`，它不提供进程重启后的状态�
 3. 审计行**与业务写同一个事务**提交（ABP 用独立 UoW 保存审计）。因此回滚时审计也不留，不会记录一个没真正发生的变更；需要记录"被拒绝/失败"的操作时显式 `SubmitAsync(denied|failure, ...)`。
 4. **实体变更默认全采集**（ABP 默认一条都不记，必须显式 `AddAllEntities()`）。前提是我们有强制脱敏器与长度上限，不会把凭证原文写进审计表；真要省空间就用 `IgnoredEntityTypeNames` / `EntityHistorySelectors` 收窄，而不是默认关闭。
 
-落库入口就是 `AtriumAuditLogWriter`：它同时实现 `IAtriumAuditLogWriter` 与 `IAtriumEntityChangeSink`，并把自己登记为 UoW 参与者，所以"换一种落库方式"= 换这个 scoped 注册，不再单开 `IAtriumAuditStore`（多一层接口只把 ORM 依赖挪个地方，测试面反而变大）。`IAtriumAuditLogContributor.PreContribute/PostContribute`（对齐 ABP 的 `AuditLogContributor`）留作后续扩展点，当前没有第二个实现需求，不预先建接口。
+落库入口就是 `AtriumAuditLogWriter`：它同时实现 `IAtriumAuditLogWriter` 与 `IAtriumEntityChangeSink`，并把自己登记为 UoW 参与者，所以"换一种落库方式"= 换这个 scoped 注册，不再单开 `IAtriumAuditStore`（多一层接口只把 ORM 依赖挪个地方，测试面反而变大）。**`IAtriumAuditLogContributor`（已实现，对齐 ABP 的 `AuditLogContributor`）**：约定扫描登记的集合契约（Scoped），根行落库前依次调用，上下文给 `Services`、可变的 `Record`、以及已采集的 `AtriumAuditRequestInfo`。存在的理由是模块才知道的事实——业务主键、作业名、外部关联号——这些今天只能塞进新加的 `AtriumAuditLogRecord.ExtraProperties`（2048 的 JSON 列，一列而不是每模块一列，理由就是加列需要迁移）。两条硬规矩：**每个贡献者各自包 try/catch**（审计痕迹因为一次补写抛错而消失，比缺这份补写更糟——错误记日志，行照写）；**贡献者填的是空位，不是别人的决定**——根行 `Action` 的最终优先级是「应用 `SetAction` 显式命名 > 贡献者命名 > 路由派生 > `unspecified`」，这段优先级在 `AtriumAuditLogWriter` 里一次做完（用例分别钉住前三档）。
+
+HTTP 侧的知识**不进贡献者**：`AtriumApplicationServiceMetadata` 换成动作名发生在中间件里（它手上就有 `HttpContext` 与端点元数据），用的是新增的 `IAtriumAuditLogWriter.SetActionIfUnset`。第一版把它做成 `EndpointAuditLogContributor` 并靠 `IHttpContextAccessor` 反查，测试立刻暴露两个问题：只调用 `UseAtriumAuditLogging()` 而没组 `AtriumAspNetCoreModule` 的宿主根本没有注册 accessor（贡献者静默失效），而且让一个抽象扩展点依赖比它更低层的知识——中间件知道的东西不该绕一圈从容器里捞回来。
 
 请求侧采集（URL/method/status/耗时/参数/响应体）由 **`Atrium.AspNetCore`** 的中间件 `UseAtriumAuditLogging()` 负责，放在 `UseAtriumTenantResolution()` 之后，这样 actor 与 tenant 已可信。**有意偏离原稿**：中间件不放在 `Atrium.AuditLogging` 里，因为那会让一个数据模块带上 `Microsoft.AspNetCore.App` 框架引用，作业/消息宿主仅仅引用审计模块就被迫依赖 ASP.NET 共享框架。审计模块保持 provider 中立，Web 侧装配由 `Atrium.AspNetCore` 负责，方向与 §2"可选能力由宿主决定"一致。
 

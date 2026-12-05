@@ -34,7 +34,7 @@ namespace Atrium.QuickSql;
 public class AtriumRepository<TDbContext, TEntity, TKey>(
     TDbContext db,
     IAtriumUnitOfWorkManager unitOfWorkManager)
-    : IRepository<TEntity, TKey>
+    : IRepository<TEntity, TKey>, IRepository<TEntity>
     where TDbContext : AtriumDbContext
     where TEntity : class, IEntity<TKey>
 {
@@ -165,8 +165,29 @@ public class AtriumRepository<TDbContext, TEntity, TKey>(
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(entity);
+        // Same guard as an update: an instance this session never saw cannot be removed by it, and a delete
+        // that quietly did nothing leaves data behind that the caller believes is gone.
+        Set().Entry(entity);
         Enlist();
         Set().Remove(entity);
+        await SaveAsync(autoSave, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask DeleteManyAsync(
+        IEnumerable<TEntity> entities,
+        bool autoSave = false,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        Enlist();
+        var set = Set();
+        foreach (var entity in entities)
+        {
+            Set().Entry(entity);
+            set.Remove(entity);
+        }
+
         await SaveAsync(autoSave, cancellationToken).ConfigureAwait(false);
     }
 

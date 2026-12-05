@@ -29,6 +29,15 @@ public sealed class AtriumAuditLogRecord : ITenantEntity
     [StringLength(64)]
     public string? ActorId { get; set; }
 
+    /// <summary>
+    /// Module-supplied facts as JSON, written by <see cref="IAtriumAuditLogContributor"/> implementations: the
+    /// business key of the operation, a job name, an external correlation. Kept as one column instead of one
+    /// per module because the point is that a module can record what matters to it without a migration. It is
+    /// not redacted by name, since the writer cannot know the names a module invents — put no secret in here.
+    /// </summary>
+    [StringLength(2048)]
+    public string? ExtraProperties { get; set; }
+
     /// <summary>Display name at the time of the operation. A label, not a foreign key: it must survive the account being renamed or deleted.</summary>
     [StringLength(64)]
     public string? ActorName { get; set; }

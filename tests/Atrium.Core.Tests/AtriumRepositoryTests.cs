@@ -72,6 +72,59 @@ public sealed class AtriumRepositoryTests : IDisposable
     }
 
     [Fact]
+    public void FrameworkEntitiesPublishRepositoriesToo()
+    {
+        // ABP does the same for its own modules: a host can extend identity through the repository contract
+        // instead of reaching into the session, which keeps the tenant filter and audit stamping in place.
+        using var scope = _provider.CreateScope();
+
+        Assert.NotNull(scope.ServiceProvider.GetService<IRepository<Atrium.Identity.AtriumUser, long>>());
+        Assert.NotNull(scope.ServiceProvider.GetService<IRepository<Atrium.Identity.AtriumRole, long>>());
+        Assert.NotNull(scope.ServiceProvider.GetService<IRepository<Atrium.Identity.AtriumRefreshToken, long>>());
+        Assert.NotNull(scope.ServiceProvider.GetService<IRepository<Atrium.Identity.AtriumUser>>());
+    }
+
+    [Fact]
+    public async Task TheKeyFreeAliasResolvesToTheSameRepository()
+    {
+        using var scope = _provider.CreateScope();
+        var keyed = scope.ServiceProvider.GetRequiredService<IRepository<RepoDoc, long>>();
+        var unkeyed = scope.ServiceProvider.GetRequiredService<IRepository<RepoDoc>>();
+
+        // Both shapes point at one implementation, so the short injection works without the key type appearing
+        // at the call site — and, unlike ABP's object-key alias, no key ever travels boxed.
+        Assert.IsType<AtriumRepository<RepoDbContext, RepoDoc, long>>(keyed);
+        Assert.IsType<AtriumRepository<RepoDbContext, RepoDoc, long>>(unkeyed);
+
+        var created = await unkeyed.InsertAsync(New("alias"), autoSave: true, TestContext.Current.CancellationToken);
+        Assert.Equal("alias", (await keyed.GetAsync(created.Id, TestContext.Current.CancellationToken)).Title);
+
+        created.Title = "renamed";
+        await unkeyed.UpdateAsync(created, autoSave: true, TestContext.Current.CancellationToken);
+
+        using var verify = _provider.CreateScope();
+        var reloaded = await verify.ServiceProvider.GetRequiredService<IRepository<RepoDoc, long>>()
+            .GetAsync(created.Id, TestContext.Current.CancellationToken);
+        Assert.Equal("renamed", reloaded.Title);
+
+        // The key-free shape removes by instance, so a delete through it is visible to a fresh scope.
+        // Deleting through the session that loaded it; a repository removes what its own session tracks.
+        var owner = verify.ServiceProvider.GetRequiredService<IRepository<RepoDoc>>();
+        await owner.DeleteManyAsync([reloaded], autoSave: true, TestContext.Current.CancellationToken);
+        Assert.Equal(0, await owner.CountAsync(null, TestContext.Current.CancellationToken));
+
+        // An instance from another session is refused instead of being silently left in the table.
+        var foreign = await unkeyed.GetListAsync(
+            doc => doc.Id == reloaded.Id,
+            null,
+            TestContext.Current.CancellationToken);
+        Assert.Empty(foreign);
+        var stray = new RepoDoc { Id = reloaded.Id, Title = "not tracked here" };
+        await Assert.ThrowsAnyAsync<Exception>(
+            async () => await unkeyed.DeleteAsync(stray, autoSave: true, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task InsertThenGetReturnsTheStoredRow()
     {
         using var scope = _provider.CreateScope();
@@ -247,7 +300,11 @@ public sealed class AtriumRepositoryTests : IDisposable
     }
 }
 
-[DependsOn(typeof(AtriumQuickSqlModule), typeof(AtriumMultiTenancyModule), typeof(AtriumDataModule))]
+[DependsOn(
+    typeof(AtriumQuickSqlModule),
+    typeof(AtriumMultiTenancyModule),
+    typeof(AtriumDataModule),
+    typeof(Atrium.Identity.AtriumIdentityModule))]
 public sealed class RepositoryHostModule : AtriumModule;
 
 [Table("RepoDoc")]

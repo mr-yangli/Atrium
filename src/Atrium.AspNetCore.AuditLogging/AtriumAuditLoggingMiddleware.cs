@@ -89,6 +89,13 @@ public sealed class AtriumAuditLoggingMiddleware(
             // A generated endpoint names the application service and method behind it, which is what an
             // investigator searches for; a hand-mapped endpoint is described by what is known about it.
             var service = context.GetEndpoint()?.Metadata.GetMetadata<AtriumApplicationServiceMetadata>();
+            if (service is not null)
+            {
+                // The route is a poor search key and it moves; the service method behind it does not. Set only
+                // when the application did not label the operation itself.
+                writer.SetActionIfUnset($"{service.ServiceName}.{service.MethodName}");
+            }
+
             if (parameters is not null || service is not null)
             {
                 writer.AddAction(new AtriumAuditActionInfo(

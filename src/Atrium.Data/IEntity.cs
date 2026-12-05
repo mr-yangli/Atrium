@@ -17,7 +17,7 @@ namespace Atrium.Data;
 /// insert; the contract does not decide who assigns it.
 /// </para>
 /// </remarks>
-public interface IEntity<TKey>
+public interface IEntity<TKey> : IEntity
 {
     /// <summary>Gets or sets the primary key.</summary>
     TKey Id { get; set; }

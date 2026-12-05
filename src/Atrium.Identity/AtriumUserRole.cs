@@ -8,7 +8,7 @@ namespace Atrium.Identity;
 /// <summary>Membership of a user in a role.</summary>
 [Table("AtriumUserRole")]
 [Index(nameof(OwnerKey), nameof(UserId), nameof(RoleId), IsUnique = true)]
-public sealed class AtriumUserRole : ICreationAudited, ITenantEntity
+public sealed class AtriumUserRole : IEntity<long>, ICreationAudited, ITenantEntity
 {
     /// <summary>QuickId assigned identifier.</summary>
     [Key]

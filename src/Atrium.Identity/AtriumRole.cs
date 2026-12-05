@@ -8,7 +8,7 @@ namespace Atrium.Identity;
 /// <summary>A named group of permissions, scoped to the host or to one tenant.</summary>
 [Table("AtriumRole")]
 [Index(nameof(OwnerKey), nameof(NormalizedName), IsUnique = true)]
-public sealed class AtriumRole : IFullAudited, ITenantEntity
+public sealed class AtriumRole : IEntity<long>, IFullAudited, ITenantEntity
 {
     /// <summary>QuickId assigned identifier.</summary>
     [Key]

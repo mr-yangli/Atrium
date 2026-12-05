@@ -61,12 +61,19 @@ public sealed class AtriumRepositoryConventionExtension : IAtriumConventionExten
 
         // Closed over the session, the entity, and its declared key: the implementation needs all three, and
         // the repository must reach the session that declares the entity rather than whichever one resolves.
-        var implementation = typeof(AtriumRepository<,,>).MakeGenericType(context, entity, keyContract.GenericTypeArguments[0]);
+        var key = keyContract.GenericTypeArguments[0];
+        var implementation = typeof(AtriumRepository<,,>).MakeGenericType(context, entity, key);
+
+        // Both shapes point at this one implementation: the keyed contract for callers that name the key type,
+        // and the key-free one for the common injection — without ever passing a key as object.
         foreach (var contract in new[]
                  {
-                     typeof(IRepository<,>).MakeGenericType(entity, keyContract.GenericTypeArguments[0]),
-                     typeof(IReadOnlyRepository<,>).MakeGenericType(entity, keyContract.GenericTypeArguments[0]),
-                     typeof(IBasicRepository<,>).MakeGenericType(entity, keyContract.GenericTypeArguments[0]),
+                     typeof(IRepository<,>).MakeGenericType(entity, key),
+                     typeof(IReadOnlyRepository<,>).MakeGenericType(entity, key),
+                     typeof(IBasicRepository<,>).MakeGenericType(entity, key),
+                     typeof(IRepository<>).MakeGenericType(entity),
+                     typeof(IReadOnlyRepository<>).MakeGenericType(entity),
+                     typeof(IBasicRepository<>).MakeGenericType(entity),
                  })
         {
             // TryAdd keeps an explicit registration in charge, which is the rule every other convention here

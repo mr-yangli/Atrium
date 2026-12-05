@@ -114,6 +114,36 @@ public sealed class AtriumAuditMiddlewareTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ActionRowIsNamedAfterTheServiceMethodBehindTheRoute()
+    {
+        var (client, services) = await StartAsync();
+        using var response = await client.PostAsync("/audit/named", null, TestContext.Current.CancellationToken);
+        Assert.True(response.IsSuccessStatusCode);
+
+        // A URL is a poor thing to search an audit trail by: it moves when the route moves. The service method
+        // the generator recorded is what an investigator looks for, and the contributor puts it on the root row
+        // only because nobody labelled the operation.
+        var entry = await SingleEntryAsync(services, "/audit/named");
+        Assert.Contains(nameof(AtriumAuditMiddlewareTests), entry.Action, StringComparison.Ordinal);
+        Assert.Contains(
+            nameof(ActionRowIsNamedAfterTheServiceMethodBehindTheRoute),
+            entry.Action,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ALabeledActionSurvivesTheContributor()
+    {
+        var (client, services) = await StartAsync();
+        using var response = await client.PostAsync("/audit/labelled", null, TestContext.Current.CancellationToken);
+        Assert.True(response.IsSuccessStatusCode);
+
+        // SetAction is a decision. A contributor fills a gap, it does not overrule one.
+        var entry = await SingleEntryAsync(services, "/audit/labelled");
+        Assert.Equal("orders.confirm", entry.Action);
+    }
+
+    [Fact]
     public async Task CapturedResponseKeepsMaskingRules()
     {
         var (client, services) = await StartAsync(static options => options.CaptureResponses = true);
@@ -213,6 +243,26 @@ public sealed class AtriumAuditMiddlewareTests : IAsyncLifetime
             await audit.SubmitAsync(AtriumAuditResult.Denied, "The subject is not a member of the tenant.");
             return HttpResults.StatusCode(403);
         });
+
+        // A generated endpoint carries the service and method behind its route, which the audit contributor
+        // turns into the action name. These two stand in for one: metadata present, and metadata plus a label
+        // the application chose itself.
+        application.MapPost("/audit/named", () => HttpResults.Text("named"))
+            .WithMetadata(new Atrium.AspNetCore.HttpApi.AtriumApplicationServiceMetadata(
+                typeof(AtriumAuditMiddlewareTests),
+                nameof(ActionRowIsNamedAfterTheServiceMethodBehindTheRoute)));
+
+        application.MapPost("/audit/labelled", (Func<HttpContext, Task<IResult>>)LabelledAsync)
+            .WithMetadata(new Atrium.AspNetCore.HttpApi.AtriumApplicationServiceMetadata(
+                typeof(AtriumAuditMiddlewareTests),
+                "IgnoredBecauseAlreadyLabelled"));
+    }
+
+    static async Task<IResult> LabelledAsync(HttpContext context)
+    {
+        context.RequestServices.GetRequiredService<IAtriumAuditLogWriter>().SetAction("orders.confirm");
+        await Task.Yield();
+        return HttpResults.Text("labelled");
     }
 
     // A throwing lambda cannot convert to RequestDelegate, so the failure is returned as a faulted task.

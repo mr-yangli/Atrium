@@ -49,6 +49,13 @@ public interface IAtriumAuditLogWriter : IAtriumUnitOfWorkParticipant
     void SetAction(string action);
 
     /// <summary>
+    /// Names the operation only when nobody has yet: the fallback a layer uses when it knows a better label
+    /// than the route, without overruling the application's own choice.
+    /// </summary>
+    /// <param name="action">The label to apply if none was set.</param>
+    void SetActionIfUnset(string action);
+
+    /// <summary>
     /// Adds one service call to the operation, with its parameters. Non-HTTP entry points get the same
     /// shape as a request, and one operation can carry several calls.
     /// </summary>

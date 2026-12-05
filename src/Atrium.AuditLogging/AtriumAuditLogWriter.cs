@@ -22,13 +22,20 @@ public sealed class AtriumAuditLogWriter(
     ICurrentTenant currentTenant,
     TimeProvider clock,
     IAtriumCorrelationIdProvider correlation,
+    IEnumerable<IAtriumAuditLogContributor> contributors,
+    IServiceProvider services,
     ILogger<AtriumAuditLogWriter>? logger) : IAtriumAuditLogWriter, IAtriumEntityChangeSink
 {
+    /// <summary>What the action column holds until the application or a contributor names the operation.</summary>
+    public const string UnspecifiedAction = "unspecified";
+
     const int MaxErrors = 5;
+    readonly List<IAtriumAuditLogContributor> _contributors = [.. contributors];
     readonly List<AtriumEntityChangeSet> _changes = [];
     readonly List<AtriumAuditActionInfo> _actions = [];
     readonly List<Exception> _errors = [];
     string? _action;
+    string? _routeAction;
     string? _responseBody;
     string? _responseContentType;
     AtriumAuditRequestInfo? _request;
@@ -50,8 +57,10 @@ public sealed class AtriumAuditLogWriter(
 
         _request = request;
         _requestContext = true;
-        // The route, not just the verb: "POST" alone groups every write in the application into one bucket.
-        _action ??= $"{request.Method} {request.Url.Split('?', 2)[0]}";
+        // The route is recorded as a fallback rather than as the action itself: "POST" alone groups every write
+        // in the application into one bucket, and the service method behind an endpoint — which a contributor
+        // may know — is the better search key. The fallback is applied after the contributors ran.
+        _routeAction ??= $"{request.Method} {request.Url.Split('?', 2)[0]}";
         EnsureStarted();
     }
 
@@ -61,6 +70,17 @@ public sealed class AtriumAuditLogWriter(
         ArgumentException.ThrowIfNullOrWhiteSpace(action);
         _action = action;
         _ = EnsureStarted();
+    }
+
+    /// <inheritdoc />
+    public void SetActionIfUnset(string action)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(action);
+        if (_action is null)
+        {
+            _action = action;
+            _ = EnsureStarted();
+        }
     }
 
     /// <inheritdoc />
@@ -248,12 +268,27 @@ public sealed class AtriumAuditLogWriter(
     {
         var settings = options.Value;
         var entry = BuildEntry(settings, result, statusCode, failureMessage);
+        Contribute(entry);
+
+        // Precedence, once and in the open: a label the application set wins, then whatever a contributor
+        // named, then the route, then the placeholder. The route could not be the first word because that
+        // would leave a contributor with nothing to improve on.
+        if (_action is not null)
+        {
+            entry.Action = _action;
+        }
+        else if (string.IsNullOrWhiteSpace(entry.Action))
+        {
+            entry.Action = _routeAction ?? UnspecifiedAction;
+        }
 
         if (_rootWritten)
         {
             // The row already committed with the data it describes; only the late request fields move.
             var update = orm.Update<AtriumAuditLogRecord>()
                 .Set(record => record.DurationMilliseconds, entry.DurationMilliseconds)
+                .Set(record => record.Action, entry.Action)
+                .Set(record => record.ExtraProperties, entry.ExtraProperties)
                 .Set(record => record.HttpStatusCode, entry.HttpStatusCode)
                 .Set(record => record.ResponseBody, entry.ResponseBody)
                 .Set(record => record.ResponseCaptured, entry.ResponseCaptured)
@@ -277,6 +312,35 @@ public sealed class AtriumAuditLogWriter(
         await WriteErrorsAsync(entry, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Runs the registered contributors over the finished record. Each is guarded: an audit trail that
+    /// vanishes because an enrichment threw would be the worse failure, so the error is logged and the row
+    /// still goes out with everything the writer knows.
+    /// </summary>
+    void Contribute(AtriumAuditLogRecord entry)
+    {
+        if (_contributors.Count == 0)
+        {
+            return;
+        }
+
+        var context = new AtriumAuditLogContributionContext(services, entry, _request);
+        foreach (var contributor in _contributors)
+        {
+            try
+            {
+                contributor.Contribute(context);
+            }
+            catch (Exception exception)
+            {
+                logger?.LogError(
+                    exception,
+                    "The audit log contributor '{Contributor}' failed. The audit row is written without its contribution.",
+                    contributor.GetType().Name);
+            }
+        }
+    }
+
     AtriumAuditLogRecord BuildEntry(
         AtriumAuditLoggingOptions settings,
         string result,
@@ -291,7 +355,8 @@ public sealed class AtriumAuditLogWriter(
             Application = Truncate(settings.ResolveApplicationName(), 64),
             ActorId = currentUser.IsAuthenticated ? currentUser.Id : null,
             ActorName = Truncate(currentUser.UserName, 64),
-            Action = _action ?? "unspecified",
+            // Empty until the precedence pass ran, so a contributor can tell "nobody named this".
+            Action = _action ?? string.Empty,
             Result = result,
             CorrelationId = Truncate(correlation.CorrelationId, 64),
             ExecutionTime = _startedAt,
@@ -563,6 +628,7 @@ public sealed class AtriumAuditLogWriter(
             _actions.Clear();
             _errors.Clear();
             _action = null;
+            _routeAction = null;
             _responseBody = null;
             _responseContentType = null;
             _preserveRecordedResult = _rootWritten;
@@ -573,6 +639,7 @@ public sealed class AtriumAuditLogWriter(
         _actions.Clear();
         _errors.Clear();
         _action = null;
+        _routeAction = null;
         _request = null;
         _responseBody = null;
         _responseContentType = null;

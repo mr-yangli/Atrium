@@ -1,13 +1,14 @@
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 using QuickSql.Metadata;
+using Atrium.Data;
 
 namespace Atrium.Idempotency.QuickSql;
 
 /// <summary>Persistent idempotency key record. The stable key keeps the table bounded by (partition, operation, key).</summary>
 [Table("AtriumIdempotency")]
 [Index(nameof(ExpiresAt))]
-public sealed class AtriumIdempotencyRecord
+public sealed class AtriumIdempotencyRecord : IEntity<string>
 {
     internal const int InProgress = 1;
     internal const int Completed = 2;

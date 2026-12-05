@@ -8,7 +8,7 @@ namespace Atrium.Identity;
 /// <summary>Stored permission decision for a role or a user.</summary>
 [Table("AtriumPermissionGrant")]
 [Index(nameof(OwnerKey), nameof(ProviderName), nameof(ResourceId), nameof(PermissionName), IsUnique = true)]
-public sealed class AtriumPermissionGrantRow : ICreationAudited, ITenantEntity
+public sealed class AtriumPermissionGrantRow : IEntity<long>, ICreationAudited, ITenantEntity
 {
     /// <summary>QuickId assigned identifier.</summary>
     [Key]

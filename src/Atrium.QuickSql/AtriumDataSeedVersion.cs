@@ -1,11 +1,12 @@
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
+using Atrium.Data;
 
 namespace Atrium.QuickSql;
 
 /// <summary>Record of a completed one-time data seed on the current database target.</summary>
 [Table("AtriumDataSeedVersion")]
-public sealed class AtriumDataSeedVersion
+public sealed class AtriumDataSeedVersion : Atrium.Data.IEntity<string>
 {
     /// <summary>Hash of the contributor name and version.</summary>
     [Key]

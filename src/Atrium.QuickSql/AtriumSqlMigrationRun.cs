@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 using QuickSql.Metadata;
+using Atrium.Data;
 
 namespace Atrium.QuickSql;
 
@@ -14,7 +15,7 @@ namespace Atrium.QuickSql;
 /// </remarks>
 [Table("AtriumSqlMigration")]
 [Index(nameof(Contributor), nameof(AppliedAt))]
-public sealed class AtriumSqlMigrationRun
+public sealed class AtriumSqlMigrationRun : Atrium.Data.IEntity<string>
 {
     /// <summary>Stable hash of contributor and version, so two modules may each have a version 0007.</summary>
     [Key]
