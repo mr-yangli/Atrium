@@ -62,6 +62,40 @@ public sealed class AtriumDynamicApiTests
     }
 
     [Fact]
+    public async Task GeneratedEndpoint_EnforcesAnnotationsDeclaredOnAScalarParameter()
+    {
+        await using var application = await StartApplicationAsync();
+        using var client = CreateClient(application);
+
+        using var accepted = await client.GetAsync("/api/users/ranged?skip=5");
+        Assert.Equal(System.Net.HttpStatusCode.OK, accepted.StatusCode);
+
+        // Validator reflects the properties of the value's type, and an int has none: a [Range] on a query
+        // parameter used to be a guarantee that no code kept.
+        using var refused = await client.GetAsync("/api/users/ranged?skip=500");
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, refused.StatusCode);
+        using var document = await JsonDocument.ParseAsync(await refused.Content.ReadAsStreamAsync());
+        Assert.Equal("ValidationFailed", document.RootElement.GetProperty("code").GetString());
+        Assert.Contains(
+            document.RootElement.GetProperty("data").EnumerateArray().ToArray(),
+            static member => member.ToString().Contains("skip", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task GeneratedEndpoint_MapsRoutesDeclaredOnABaseContract()
+    {
+        await using var application = await StartApplicationAsync();
+        using var client = CreateClient(application);
+
+        using var response = await client.GetAsync("/api/crud/9");
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+        Assert.Equal(
+            "from-base-contract",
+            document.RootElement.GetProperty("data").GetProperty("name").GetString());
+    }
+
+    [Fact]
     public async Task GeneratedEndpoint_BindsRequestBody()
     {
         await using var application = await StartApplicationAsync();
@@ -99,6 +133,7 @@ public sealed class AtriumDynamicApiTests
         builder.Services.AddAtriumValidation();
         builder.Services.AddExceptionHandler<AtriumExceptionHandler>();
         builder.Services.AddSingleton<IUserApplicationService, TestUserApplicationService>();
+        builder.Services.AddSingleton<ICrudApplicationService, TestCrudApplicationService>();
         var application = builder.Build();
         application.UseAtriumExceptionHandler();
         application.MapAtriumCoreTestsApplicationEndpoints();
@@ -134,6 +169,30 @@ public interface IUserApplicationService : IApplicationService
 
     [AtriumRoute("GET", "/api/users/missing")]
     ValueTask<AtriumResult<DynamicUserResponse>> GetMissingAsync(CancellationToken cancellationToken);
+
+    [AtriumRoute("GET", "/api/users/ranged")]
+    Task<DynamicUserResponse> GetRangedAsync(
+        [FromQuery(Name = "skip")][Range(1, 100)] int skip,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// A contract that declares its routes on a base it inherits — the CRUD-shaped case. The base is generic, so
+/// the generator never visited it as a service, and reading only the members declared on the derived type
+/// dropped these endpoints without a diagnostic: the caller met a 404 that looked like a routing bug.
+/// </summary>
+public interface IReadOnlyContract<TResponse>
+{
+    [AtriumRoute("GET", "/api/crud/{id}")]
+    Task<TResponse> ReadAsync([FromRoute(Name = "id")] int id, CancellationToken cancellationToken);
+}
+
+public interface ICrudApplicationService : IApplicationService, IReadOnlyContract<DynamicUserResponse>;
+
+public sealed class TestCrudApplicationService : ICrudApplicationService
+{
+    public Task<DynamicUserResponse> ReadAsync(int id, CancellationToken cancellationToken)
+        => Task.FromResult(new DynamicUserResponse(id, false, "from-base-contract", 0));
 }
 
 public sealed class TestUserApplicationService : IUserApplicationService
@@ -152,6 +211,9 @@ public sealed class TestUserApplicationService : IUserApplicationService
         DynamicCreateUserRequest request,
         CancellationToken cancellationToken)
         => Task.FromResult(new DynamicUserResponse(0, false, request.Name, 0));
+
+    public Task<DynamicUserResponse> GetRangedAsync(int skip, CancellationToken cancellationToken)
+        => Task.FromResult(new DynamicUserResponse(skip, false, null, skip));
 
     public ValueTask<AtriumResult<DynamicUserResponse>> GetMissingAsync(CancellationToken cancellationToken)
         => ValueTask.FromResult(

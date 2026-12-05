@@ -58,9 +58,11 @@
 - [x] 管线步骤改为"可解析才算生效"：只引用不配库的宿主不再每请求 500，显式要求却建不起来时启动即报（见 §6.2.1）。
 - [x] 保留清理每种数据单独可关（可空时长），并登记框架占位（`TryAddFrameworkDefault`/`ReplaceFrameworkDefault`）让模块只替换自己的默认（见 §3.4、§11.7）。
 - [x] 审查组三（validation / object-mapping / data / generators / conventions）已跑完并落地两条高危：约定扫描不再因 `[AtriumRegisterServices]` 放开契约发现（`IDisposable`、经基类的 `IHostedService` 不再被发成服务）、mapper 注册类型与方法按程序集命名（跨模块 CS0121 不可能发生）；另加两条：基类接口不提升、类生命周期与集合契约冲突时组合期抛错。
-- [ ] 审查组三的中等项仍未动：DataAnnotations 标在路由/查询标量参数上不生效（校验器只看值的类型）、`IAtriumValidator<in T>` 的逆变不被 DI 兑现、基接口上声明的 `[AtriumRoute]` 端点被静默跳过、接口级 `[Authorize]` 分支不可达、`ATRIUMMAP001` 对仅不可注册的泛型 mapper 直接判错、跨程序集重复 mapper 只能在组合期发现。
+- [x] 审查组三中等项落地：`AtriumValidationService<T>` 现按类型祖先链收集校验器（`IAtriumValidator<in T>` 的逆变过去不被容器兑现，基类校验器静默不跑）、基接口上声明的 `[AtriumRoute]` 端点不再被静默跳过（连继承的授权一起取）、`ATRIUMMAP001` 降为 warning 并给出登记办法、`IsVisibleToClients` 删除（无消费者的开关是假边界）。
+- [ ] 仍开：路由/查询**标量参数**上的 DataAnnotations 仍不生效（校验器只反射值的类型），要让 `[Range]` 之类生效需生成器重建属性实例；跨程序集重复 mapper 只能在组合期发现（Roslyn 每个编译只看见自己的语法树）。
 - [ ] 审查组三**驳回**的说法（已实测）：继承属性的 `[Required]` 确实会被校验；`CancellationToken` 没有被误绑定；软删除同时改写入路径不只是读；重复设置名确实启动即失败。
-- [ ] 请求上限（`HttpMethodsStageMaxRequestBytes`、并发上限）仍是宿主责任，没有对应贡献者。
+- [x] 管线覆盖 §6.2 全部步骤，除请求上限——**决定不做中间件**：413 由传输层先于管线抛出，再包一层会与 Kestrel 配置互斥；端点级例外走 `[RequestSizeLimit]`/`[DisableRequestSizeLimit]`（见 §6.2.1）。
+- [x] 审查组三剩余项：标量参数上的 DataAnnotations 现在真的生效（生成器重建属性实例 + `AtriumValueValidator`）、逆变校验器按类型祖先链收集、基接口路由可生成且不再误报、`ATRIUMMAP001` 降为 warning、`IsVisibleToClients` 删除。
 
 ## Phase 5 — 队列、后台作业、通知与存储
 

@@ -578,7 +578,7 @@ Forwarded headers / request limits
 → tenant resolution and validation
 → authorization (permission policy)
 → ASP.NET Core rate limiter
-→ optional AtriumPayloadProtection
+→ request size limits are enforced by the server (Kestrel) before any of this
 → audit logging (request row, actions, changes)
 → optional Atrium idempotency replay
 → inner Atrium exception/envelope handler
@@ -593,6 +593,8 @@ Forwarded headers / request limits
 宿主只写一行 `application.UseAtriumPipeline()`，不再手工排 `Use...` 序列。每个自带 middleware 的包提供一个 `IAtriumPipelineContributor`：约定扫描登记它（`[AtriumCollectionContract(Singleton)]`），`UseAtriumPipeline()` 按 `Order` 升序执行（`OrderBy` 稳定，同序保持注册序）。位置的唯一真值是 `AtriumPipelineOrder` 常量：认证 100 → 租户解析 200 → 授权 300 → 限流 400 → 载荷保护 500 → 审计 600 → 幂等 700 → 内层异常处理 800 → OpenAPI 900，间隔 100 以便宿主贡献者插到两个框架步骤之间。这与 §6.2 的因果一致：租户解析要读已验证主体里的 claim，载荷保护必须先解密幂等才有稳定摘要，审计要在主体与租户已解析、响应尚未写出时记录。
 
 贡献者自己判断是否生效（`AtriumPipelineContext.IsEnabled(bool?, Type)` 三态开关 + 宿主是否注册了该服务），不生效就原样返回。**注册过 ≠ 配好了**：只要程序集被引用，约定扫描就会登记它的服务，而"服务已登记"与"服务的依赖能建起来"是两件事——审计 writer 需要 `QuickSqlOrm`，一个只引用不配库的宿主会在每个请求上抛解析异常。所以带存储依赖的步骤用 `IsResolvable` 在组合期探一次：宿主显式要求过（开关为 true）而建不起来，就在启动时报错说清缺什么；没要求过、只是程序集在路径上，则跳过并记一条 warning 说明少了哪一步、为什么少（沉默缺席会表现成"审计表一直是空的"，追查起来是一下午）。需要映射端点的贡献者通过 `context.MapEndpoints(...)` 登记，统一在全部贡献者跑完后应用；此时 `IApplicationBuilder` 不是 `IEndpointRouteBuilder` 会一次性报错并说明改法，而不是让每个贡献者各报一次。
+
+**请求上限不在管线里，这是有意的**：`413 Request Entity Too Large` 由传输层在管线之前抛出，任何 middleware 看到它时请求体已经被拒收；管线上再设一层只会与 Kestrel 的 `MaxRequestBodySize` 打架（两处配置，其中一个必然失效），而端点级例外 ASP.NET Core 已有 `[RequestSizeLimit]`/`[DisableRequestSizeLimit]`。框架要做的是**别把这些属性丢掉**：动态 API 的元数据管道透传端点特性，宿主在服务器配置里定全局上限。并发上限同理交给限流（§6.7）与 Kestrel，不在这里重复。
 
 **转发头与相关性（顺序 50 与 60，已在框架内）**。`ForwardedHeadersPipelineContributor` 默认不开：`X-Forwarded-*` 是客户端的请求头，不是传输层观测到的事实，一开就等于让调用方自选自己的来源地址——限流分区、匿名幂等分区、审计行的 `RemoteIp` 全都会跟着这个伪造值走。因此它要求宿主在 `Atrium:AspNetCore:ForwardedHeaders` 里点名 `KnownProxies` 或 `KnownNetworks`（CIDR），一个都不点名却在组合期直接报错而不是"全信"；只有 `TrustAnyProxy`（开发机前没有反代）允许空名单，且必须显式写。`X-Forwarded-Proto/Host` 是另一个信任决定（应用 URL 与协议），默认不带，需要 `TrustSchemeAndHost`。不做这一步的后果是具体的：反代之后所有匿名流量共享同一个幂等分区与同一份限流预算。`CorrelationPipelineContributor` 在异常处理器之外采纳调用方给的 `X-Correlation-Id`（带换行或超过 128 字符的视为没给）、把它写进响应头，并让同一 flow 的每个组件读到同一个值——审计行、错误日志与客户端拿到的 id 不一致，正是支持工单无法回答的那一刻。
 
@@ -909,13 +911,13 @@ URL 的查询串在写库前逐值过脱敏器（`?refreshToken=…` 变 `?refre
 
 已实现形状（2026-12-04）：
 
-- `AtriumSettingDefinition` 声明 `Name` / `Group` / `ValueType` / `DefaultValue` / `Scope` / `IsSensitive` / `IsVisibleToClients` / `AllowedValues` / `MaxLength`；**未声明的名字是错误**（`AtriumSettingNotFoundException`），不给自由键写入口，拼错在调用点就炸。
+- `AtriumSettingDefinition` 声明 `Name` / `Group` / `ValueType` / `DefaultValue` / `Scope` / `IsSensitive` / `AllowedValues` / `MaxLength`；**未声明的名字是错误**（`AtriumSettingNotFoundException`），不给自由键写入口，拼错在调用点就炸。
 - `IAtriumSettingDefinitionProvider` 标了 `[AtriumCollectionContract(Singleton)]`，由 §3.4 的约定扫描收集，宿主不手写；`AtriumSettingDefinitionManager` 在构造期跑完所有 provider，**重名直接抛**，`AtriumSettingsModule.OnApplicationInitializationAsync` 主动解析它，把声明冲突放到启动而不是第一次读。
 - `AtriumSettingScope { Host, Tenant, User }` 是**能改到多深**的上限，不是写入目标：行落在调用方当前所处的层级，比上限深的一律 `AtriumSettingScopeException`（租户改 Host-only 设置被拒），而宿主仍能给 User 级设置写全局默认值——否则新装环境没有起始值。
 - 解析链 `用户行 → 租户行 → 主机行 → 部署配置（`Atrium:Settings:<name>`）→ 声明默认值`；只存覆盖，删行就回到上一层，不存"默认的副本"。
 - 存储用单列非空 `OwnerKey`（`host` / `t:{tenantId}` / `u:{userId}` / `t:{tenantId}:u:{userId}`）+ `(OwnerKey, Name)` 唯一索引：可空两列的唯一索引允许两条主机行（NULL 与 NULL 不相等），正是要避免的"两台节点不一致"；`u:{userId}` 这一档是给单租户部署的，没有租户也要能存主体偏好，否则宿主上下文里的用户级设置直接不可用。大小写折叠在**声明期**兜底：`AtriumSettingDefinitionContext.Add` 按不区分大小写查重，因为 MySQL/OceanBase 默认排序规则会把只差大小写的名字折成同一行，留到运行时才显形就是一行设置莫名失效。
 - `IAtriumCache` 在设置里是**可选**注入（与权限缓存不同）：没有 provider 时每次读走库，代价是一次查询而不是正确性；写入按 `setting:t{tenant}:u{user}:` 前缀失效。`AtriumSettingsOptions.CacheDuration` 默认 30 秒，设 0 关闭——设置通常是为了"现在就生效"而改的。
-- 安全边界：`GetAllAsync()` 默认剔除 `IsSensitive` 项，要拿敏感值必须显式 `includeSensitive: true`，管理 API 不得把这个参数透传给客户端。`IsVisibleToClients` 目前是**给宿主读的声明**：框架自身没有面向客户端的设置端点，因此没有任何代码消费它——宿主自建设置 API 时按它过滤，或者在我们真加设置端点时由那个端点强制。在它被强制之前，不要把它当成安全边界（挡敏感值的是 `IsSensitive`）。**注意**：写敏感设置的端点必须标 `[DisableAtriumAuditing]`，否则审计的请求体/响应里会带着原文（脱敏器按属性名判断，`{"name":"Mail.Password","value":"..."}` 里的键是 `value`，认不出来）。
+- 安全边界：`GetAllAsync()` 默认剔除 `IsSensitive` 项，要拿敏感值必须显式 `includeSensitive: true`，管理 API 不得把这个参数透传给客户端。曾经声明过的 `IsVisibleToClients` 已删除：框架没有面向客户端的设置面，一个没人读的开关只是让人以为它挡了什么。能不能把某个值发给浏览器是**授权决定**，属于将来真正暴露设置的那个端点；今天挡敏感值的是 `IsSensitive`（列表默认剔除，取值需显式 `includeSensitive`）。**注意**：写敏感设置的端点必须标 `[DisableAtriumAuditing]`，否则审计的请求体/响应里会带着原文（脱敏器按属性名判断，`{"name":"Mail.Password","value":"..."}` 里的键是 `value`，认不出来）。
 
 ### 11.3 对象存储
 

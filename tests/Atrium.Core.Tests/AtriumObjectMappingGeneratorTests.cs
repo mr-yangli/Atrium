@@ -76,11 +76,15 @@ public sealed class AtriumObjectMappingGeneratorTests
             }
             """;
 
+        var run = RunGenerator(source).GetRunResult();
         var diagnostic = Assert.Single(
-            RunGenerator(source).GetRunResult().Diagnostics,
+            run.Diagnostics,
             item => item.Id == "ATRIUMMAP001");
 
-        Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
+        // A warning, not an error: an open generic mapper is a legitimate type whose registration a host
+        // writes itself, and a failed build would leave no way out except suppressing the generator.
+        Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
+        Assert.Contains("AddAtriumObjectMapper", diagnostic.GetMessage(), StringComparison.Ordinal);
     }
 
     private static GeneratorDriver RunGenerator(string source)

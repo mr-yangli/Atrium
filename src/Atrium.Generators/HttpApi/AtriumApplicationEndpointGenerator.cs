@@ -68,6 +68,14 @@ public sealed class AtriumApplicationEndpointGenerator : IIncrementalGenerator
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor UnenforceableValidation = new(
+        "ATRIUMAPI007",
+        "Parameter validation attribute cannot be generated",
+        "The validation attribute '{0}' on parameter '{1}' has an argument of kind '{2}' that cannot be emitted, so the annotation could not be enforced",
+        "Atrium.HttpApi",
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     private static readonly DiagnosticDescriptor InvalidUnitOfWork = new(
         "ATRIUMAPI006",
         "Unit of work declaration cannot be generated",
@@ -109,6 +117,25 @@ public sealed class AtriumApplicationEndpointGenerator : IIncrementalGenerator
         var uniqueTypes = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         var endpoints = new List<EndpointModel>();
 
+        // Contracts that some application service inherits are shared operation declarations, not services of
+        // their own: an interface carrying [AtriumRoute] for its implementers must not be reported as a
+        // misconfigured service, because its routes are generated through the service that inherits it. The
+        // original definition is recorded too, so an open generic base matches its constructed use.
+        var inheritedContracts = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        foreach (var candidate in candidates)
+        {
+            if (!candidate.AllInterfaces.Any(type => SymbolEqualityComparer.Default.Equals(type, applicationService)))
+            {
+                continue;
+            }
+
+            foreach (var contract in candidate.AllInterfaces)
+            {
+                inheritedContracts.Add(contract);
+                inheritedContracts.Add(contract.OriginalDefinition);
+            }
+        }
+
         foreach (var serviceType in candidates)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
@@ -123,6 +150,12 @@ public sealed class AtriumApplicationEndpointGenerator : IIncrementalGenerator
                 type => SymbolEqualityComparer.Default.Equals(type, applicationService));
             if (!isApplicationService)
             {
+                if (inheritedContracts.Contains(serviceType))
+                {
+                    // A base contract, mapped through the services that inherit it.
+                    continue;
+                }
+
                 foreach (var method in serviceMethods.Where(method =>
                              method.GetAttributes().Any(attribute =>
                                  SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, routeAttribute))))
@@ -350,14 +383,49 @@ public sealed class AtriumApplicationEndpointGenerator : IIncrementalGenerator
 
     private static IEnumerable<IMethodSymbol> GetServiceMethods(INamedTypeSymbol serviceType)
     {
-        foreach (var method in serviceType.GetMembers().OfType<IMethodSymbol>())
+        // A contract commonly declares its routes on a base it inherits (the CRUD-shaped case). Reading only
+        // the members declared here drops those endpoints without a word: no route is mapped, no diagnostic
+        // is reported, and the caller meets a 404 that looks like a routing bug.
+        var seen = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+        foreach (var declaringType in ContractHierarchy(serviceType))
         {
-            if (method.MethodKind == MethodKind.Ordinary)
+            foreach (var method in declaringType.GetMembers().OfType<IMethodSymbol>())
             {
+                if (method.MethodKind != MethodKind.Ordinary
+                    || !IsDeclaredContract(declaringType)
+                    || !seen.Add(method.OriginalDefinition))
+                {
+                    continue;
+                }
+
                 yield return method;
             }
         }
     }
+
+    /// <summary>The service contract itself, then every interface it inherits.</summary>
+    static IEnumerable<INamedTypeSymbol> ContractHierarchy(INamedTypeSymbol serviceType)
+    {
+        yield return serviceType;
+        foreach (var contract in serviceType.AllInterfaces)
+        {
+            yield return contract;
+        }
+    }
+
+    /// <summary>
+    /// Whether methods of this contract may become endpoints at all.
+    /// </summary>
+    /// <remarks>
+    /// A base interface with type parameters is fine — <c>AllInterfaces</c> hands over the constructed type, so
+    /// the members already carry the derived contract's substitutions — but an inaccessible or erroneous one
+    /// cannot be named from generated code, and reporting each of its methods as invalid would bury the real
+    /// problem in repeated diagnostics.
+    /// </remarks>
+    static bool IsDeclaredContract(INamedTypeSymbol contract)
+        => contract.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal
+            && !contract.IsUnboundGenericType
+            && !contract.TypeArguments.Any(static argument => argument.TypeKind == TypeKind.Error);
 
     private static bool IsAccessibleService(INamedTypeSymbol serviceType)
     {
@@ -652,6 +720,7 @@ public sealed class AtriumApplicationEndpointGenerator : IIncrementalGenerator
             foreach (var parameter in validationParameters)
             {
                 AppendParameterValidation(
+                    context,
                     source,
                     parameter,
                     httpContextName,
@@ -760,9 +829,14 @@ public sealed class AtriumApplicationEndpointGenerator : IIncrementalGenerator
         }
 
         var authorizations = GetAttributes(endpoint.Method, AuthorizeMetadataName);
-        if (!SymbolEqualityComparer.Default.Equals(endpoint.Method.ContainingType, endpoint.ServiceType))
+        if (endpoint.Method.ContainingType is { } declaringType
+            && !SymbolEqualityComparer.Default.Equals(declaringType, endpoint.ServiceType))
         {
-            authorizations.AddRange(GetAttributes(endpoint.ServiceType, AuthorizeMetadataName));
+            // The route came from a base contract, and so does the guard that belongs with it. Note that
+            // Microsoft.AspNetCore.Authorization.AuthorizeAttribute cannot be applied to an interface at all
+            // (CS0592), so a contract-wide policy is declared per method; this picks up attributes on the
+            // interface that declared the method, which is where an inherited route's policy lives.
+            authorizations.AddRange(GetAttributes(declaringType, AuthorizeMetadataName));
         }
         if (authorizations.Count > 0)
         {
@@ -999,12 +1073,31 @@ public sealed class AtriumApplicationEndpointGenerator : IIncrementalGenerator
     }
 
     private static void AppendParameterValidation(
+        SourceProductionContext context,
         StringBuilder source,
         ParameterModel parameter,
         string httpContextName,
         string cancellationTokenExpression)
     {
         var parameterName = EscapeIdentifier(parameter.Symbol.Name);
+
+        // Attributes declared on the parameter itself. Validator reflects the properties of the value's type,
+        // which for an int, a string, or an enum is nothing at all, so [Range] on a query parameter was a
+        // guarantee no code kept. Only this compilation still sees the declaration, so the attribute instances
+        // are built here and handed to the runtime helper.
+        if (TryBuildValidationAttributes(context, parameter, out var expressions))
+        {
+            source.AppendLine("            await global::Atrium.Validation.AtriumValueValidator.ValidateAsync(")
+                .Append("                ").Append(parameterName).AppendLine(",")
+                .Append("                [").Append(string.Join(", ", expressions)).AppendLine("],")
+                .Append("                ")
+                .Append(SymbolDisplay.FormatLiteral(
+                    parameter.BindingName ?? parameter.Symbol.Name, quote: true))
+                .AppendLine(",")
+                .Append("                ").Append(cancellationTokenExpression)
+                .AppendLine(").ConfigureAwait(false);");
+        }
+
         var parameterType = parameter.Symbol.Type;
         var validationType = GetValidationType(parameterType)
             .ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
@@ -1063,6 +1156,94 @@ public sealed class AtriumApplicationEndpointGenerator : IIncrementalGenerator
         source.Append("            await ")
             .Append(validationCall)
             .AppendLine(".ConfigureAwait(false);");
+    }
+
+    /// <summary>
+    /// Builds the constructor expressions for the DataAnnotations declared on one parameter.
+    /// </summary>
+    /// <remarks>
+    /// An argument the generator cannot write out is an error rather than a dropped annotation: an attribute
+    /// that quietly stops being enforced is the exact failure this step removes, and a guessed literal would be
+    /// worse. A failed build has no way to ship the unenforced promise.
+    /// </remarks>
+    private static bool TryBuildValidationAttributes(
+        SourceProductionContext context,
+        ParameterModel parameter,
+        out IReadOnlyList<string> expressions)
+    {
+        List<string> built = [];
+        foreach (var data in parameter.Symbol.GetAttributes())
+        {
+            if (!IsValidationAttribute(data.AttributeClass))
+            {
+                continue;
+            }
+
+            var enforceable = true;
+            var arguments = new List<string>();
+            foreach (var argument in data.ConstructorArguments)
+            {
+                if (!TryFormatNamedArgument(argument, out var literal))
+                {
+                    ReportUnenforceable(context, parameter, data, argument);
+                    enforceable = false;
+                    continue;
+                }
+
+                arguments.Add(literal);
+            }
+
+            var properties = new List<string>();
+            foreach (var named in data.NamedArguments)
+            {
+                if (!TryFormatNamedArgument(named.Value, out var literal))
+                {
+                    ReportUnenforceable(context, parameter, data, named.Value);
+                    enforceable = false;
+                    continue;
+                }
+
+                properties.Add(named.Key + " = " + literal);
+            }
+
+            if (!enforceable)
+            {
+                continue;
+            }
+
+            var name = data.AttributeClass!.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            built.Add(properties.Count == 0
+                ? "new " + name + "(" + string.Join(", ", arguments) + ")"
+                : "new " + name + "(" + string.Join(", ", arguments) + ") { " + string.Join(", ", properties) + " }");
+        }
+
+        expressions = built;
+        return built.Count > 0;
+    }
+
+    private static void ReportUnenforceable(
+        SourceProductionContext context,
+        ParameterModel parameter,
+        AttributeData data,
+        TypedConstant argument)
+        => context.ReportDiagnostic(Diagnostic.Create(
+            UnenforceableValidation,
+            parameter.Symbol.Locations.FirstOrDefault(static location => location.IsInSource),
+            data.AttributeClass?.Name,
+            parameter.Symbol.Name,
+            argument.Kind));
+
+    static bool IsValidationAttribute(INamedTypeSymbol? attributeClass)
+    {
+        for (var current = attributeClass; current is not null; current = current.BaseType)
+        {
+            if (current.ToDisplayString() == "System.ComponentModel.DataAnnotations.ValidationAttribute")
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static ITypeSymbol GetValidationType(ITypeSymbol type)

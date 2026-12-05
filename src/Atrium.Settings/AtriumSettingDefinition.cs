@@ -27,9 +27,6 @@ public sealed class AtriumSettingDefinition
     /// </summary>
     public bool IsSensitive { get; init; }
 
-    /// <summary>Whether a management API may return this setting to a browser at all.</summary>
-    public bool IsVisibleToClients { get; init; } = true;
-
     /// <summary>When non-empty, the only accepted values, compared as stored text.</summary>
     public IReadOnlyList<string> AllowedValues { get; init; } = [];
 

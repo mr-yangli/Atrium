@@ -102,6 +102,26 @@ public sealed class AtriumValidationTests
     }
 
     [Fact]
+    public async Task ValidationService_RunsValidatorsRegisteredForABaseType()
+    {
+        // IAtriumValidator<in T> is contravariant deliberately, but a container knows nothing of variance: it
+        // returns only what was registered under this exact closed type. A shared rule written against a
+        // request base was therefore registered, never resolved, and silently validated nothing.
+        var services = new ServiceCollection();
+        services.AddScoped<IAtriumValidator<RequestBase>, BaseNameValidator>();
+        services.AddAtriumApplication<ValidationHostModule>();
+        using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var validationService = scope.ServiceProvider
+            .GetRequiredService<IAtriumValidationService<DerivedCreateRequest>>();
+
+        var exception = await Assert.ThrowsAsync<AtriumValidationException>(
+            async () => await validationService.ValidateAsync(new DerivedCreateRequest { Name = "blocked" }));
+
+        Assert.Contains(exception.Errors, static error => error.Code == "Validation.BlockedName");
+    }
+
+    [Fact]
     public async Task ValidationService_AggregatesErrorsFromAllValidators()
     {
         var services = new ServiceCollection();
@@ -165,6 +185,25 @@ public sealed class AtriumValidationTests
 
     [DependsOn(typeof(AtriumAspNetCoreModule))]
     public sealed class ValidationHostModule : AtriumModule;
+
+    private class RequestBase
+    {
+        [Required(ErrorMessage = "Name is required.")]
+        public string? Name { get; init; }
+    }
+
+    private sealed class DerivedCreateRequest : RequestBase;
+
+    private sealed class BaseNameValidator : IAtriumValidator<RequestBase>
+    {
+        public ValueTask<IReadOnlyList<AtriumValidationError>> ValidateAsync(
+            RequestBase instance,
+            CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<IReadOnlyList<AtriumValidationError>>(
+                instance.Name == "blocked"
+                    ? [new AtriumValidationError(nameof(RequestBase.Name), "Validation.BlockedName", "That name is reserved.")]
+                    : []);
+    }
 
     private sealed class CreateRequest
     {

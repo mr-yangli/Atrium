@@ -17,9 +17,12 @@ public sealed class AtriumObjectMappingRegistrationGenerator : IIncrementalGener
     private static readonly DiagnosticDescriptor InvalidMapper = new(
         "ATRIUMMAP001",
         "Mapper cannot be registered automatically",
-        "Mapper '{0}' must be a non-generic, accessible, concrete class with a public constructor to be registered automatically",
+        "Mapper '{0}' is not registered automatically: it must be a non-generic, accessible, concrete class with a public constructor. Register it by hand with AddAtriumObjectMapper<TSource, TDestination, TMapper>() when it is meant to be used.",
         "Atrium.ObjectMapping",
-        DiagnosticSeverity.Error,
+        // A warning rather than an error. Such a mapper is a legitimate type a host registers itself (an open
+        // generic like CloneMapper<T>), and failing the build for something that is merely not
+        // auto-registrable leaves the author no way out except suppressing the whole generator.
+        DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor DuplicateMapper = new(
