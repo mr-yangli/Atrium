@@ -22,7 +22,8 @@ public sealed class AtriumMultiTenancyModule : AtriumModule
     {
         context.Bind<AtriumMultiTenancyOptions>();
         context.Services.TryAddSingleton<ITenantStore, ConfigurationTenantStore>();
-        context.Services.TryAddSingleton<ITenantMemberValidator, DenyAllTenantMemberValidator>();
+        context.Services.TryAddFrameworkDefault(
+            ServiceDescriptor.Singleton<ITenantMemberValidator, DenyAllTenantMemberValidator>());
         context.Services.TryAddScoped<ITenantResolver, AtriumTenantResolver>();
     }
 

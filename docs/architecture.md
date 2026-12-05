@@ -149,6 +149,7 @@ RabbitMQ、身份模块、对象存储 provider、框架本身都应作为**新�
 只有三条规则，结果可解释：契约上的 `[AtriumCollectionContract(lifetime)]` 收集实现为集合服务；`I`+实现名精确匹配的
 接口注册为单服务（默认 Scoped）；派生自 `AtriumDbContext` 的类型注册自己（上下文按具体类型解析）。例外写在类上：
 `[AtriumRegisterServices(lifetime, Services = ..., Order = n, Ignore = true)]`——生命周期与顺序就近声明，不再退回一串手写行。
+审查后收紧的三条扫描边界（各有用例）：`[AtriumRegisterServices]` 只改生命周期/顺序/显式清单，**不放开契约发现**——过去带这个特性的类会把自身实现的每个公开接口都发成服务，`IDisposable` 进容器、继承自基类的 `IHostedService` 也被登记，作业可能被宿主自己启动；只看类型**自己声明**的接口，基类带来的不算；类上声明的生命周期与 `[AtriumCollectionContract]` 不一致时**组合期抛错**，而不是让契约静默覆盖（Scoped 实现塞进 Singleton 集合，要么 `ValidateScopes` 下炸，要么在生产里扣住作用域依赖）。
 扫描集 = 根模块程序集的引用闭包，跳过 `System*`/`Microsoft*`/`Quick*` 等程序集，并要求候选程序集直接引用某个
 `Atrium.*`（不引用就不可能实现我们的契约，省掉整轮元数据读取）；宿主可追加或整体替换扫描集。歧义（同一单服务契约两个候选）
 在组合期抛 `AtriumModuleException`；登记结果存成 `AtriumConventionReport` 单例供启动诊断，重复扫描不叠加。
@@ -485,7 +486,7 @@ SQL 文件级的版本化 migration（脚本资源、校验和、按目标库执
 - 读侧大结果集优先通过 QuickSql 支持的投影直接取 DTO 所需列，避免先完整物化实体再逐行映射。QuickSql 查询不是 `IQueryable<T>`，不以 AutoMapper `ProjectTo` 作为框架查询方案；需要自定义投影时用 QuickSql 支持的投影或手写查询适配。
 - 映射执行不承担验证、授权、数据库持久化或隐式副作用；映射规则应可单测并保持确定性。
 - `Atrium.ObjectMapping` 提供 `IAtriumObjectMapper<TSource, TDestination>` 和 `AddAtriumObjectMapper<TSource, TDestination, TMapper>` 显式 scoped 注册；同一源/目标类型重复注册会在装配时失败。
-- `Atrium.ObjectMapping.Mapperly` 集成稳定版 Riok.Mapperly 源生成器及 Atrium mapper 注册生成器，生成 mapper 的强类型实现和 `AddAtriumObjectMappers()` 注册扩展。应用模块调用一次生成的扩展即可注册当前编译中的 mapper；重复源/目标类型在编译期报错，不做运行时扫描。
+- `Atrium.ObjectMapping.Mapperly` 集成稳定版 Riok.Mapperly 源生成器及 Atrium mapper 注册生成器，生成 mapper 的强类型实现和 `Add{Assembly}ObjectMappers()` 注册扩展。应用模块调用一次生成的扩展即可注册当前编译中的 mapper；同一编译内重复源/目标类型在编译期报错（`ATRIUMMAP002`），不做运行时扫描；**跨程序集**的重复编译期看不出来（每个编译只看得见自己的语法树），仍由 `AddAtriumObjectMapper` 在组合期拒绝。**生成的类型与方法带程序集名**（`Add{Assembly}ObjectMappers()`）：固定名等于把同一个符号发进每个模块，宿主引用两个带 mapper 的模块后调用点同时匹配两个扩展方法、编译器拒绝选择（CS0121），唯一出路是 extern alias。按程序集命名的代价是每个模块各调一次自己的入口，换来的是冲突不可能发生、报错信息直接指向该改哪儿。
 
 ```csharp
 [Mapper]
@@ -497,7 +498,7 @@ public partial class CreateUserMapper : IAtriumObjectMapper<CreateUserRequest, U
 }
 
 public override void ConfigureServices(AtriumModuleContext context)
-    => context.Services.AddAtriumObjectMappers();
+    => context.Services.AddMyModuleObjectMappers(); // 名字带当前编译的程序集名
 ```
 
 ### 5.6 数据验证
@@ -591,9 +592,9 @@ Forwarded headers / request limits
 
 宿主只写一行 `application.UseAtriumPipeline()`，不再手工排 `Use...` 序列。每个自带 middleware 的包提供一个 `IAtriumPipelineContributor`：约定扫描登记它（`[AtriumCollectionContract(Singleton)]`），`UseAtriumPipeline()` 按 `Order` 升序执行（`OrderBy` 稳定，同序保持注册序）。位置的唯一真值是 `AtriumPipelineOrder` 常量：认证 100 → 租户解析 200 → 授权 300 → 限流 400 → 载荷保护 500 → 审计 600 → 幂等 700 → 内层异常处理 800 → OpenAPI 900，间隔 100 以便宿主贡献者插到两个框架步骤之间。这与 §6.2 的因果一致：租户解析要读已验证主体里的 claim，载荷保护必须先解密幂等才有稳定摘要，审计要在主体与租户已解析、响应尚未写出时记录。
 
-贡献者自己判断是否生效（`AtriumPipelineContext.IsEnabled(bool?, Type)` 三态开关 + 宿主是否注册了该服务），不生效就原样返回。需要映射端点的贡献者通过 `context.MapEndpoints(...)` 登记，统一在全部贡献者跑完后应用；此时 `IApplicationBuilder` 不是 `IEndpointRouteBuilder` 会一次性报错并说明改法，而不是让每个贡献者各报一次。
+贡献者自己判断是否生效（`AtriumPipelineContext.IsEnabled(bool?, Type)` 三态开关 + 宿主是否注册了该服务），不生效就原样返回。**注册过 ≠ 配好了**：只要程序集被引用，约定扫描就会登记它的服务，而"服务已登记"与"服务的依赖能建起来"是两件事——审计 writer 需要 `QuickSqlOrm`，一个只引用不配库的宿主会在每个请求上抛解析异常。所以带存储依赖的步骤用 `IsResolvable` 在组合期探一次：宿主显式要求过（开关为 true）而建不起来，就在启动时报错说清缺什么；没要求过、只是程序集在路径上，则跳过并记一条 warning 说明少了哪一步、为什么少（沉默缺席会表现成"审计表一直是空的"，追查起来是一下午）。需要映射端点的贡献者通过 `context.MapEndpoints(...)` 登记，统一在全部贡献者跑完后应用；此时 `IApplicationBuilder` 不是 `IEndpointRouteBuilder` 会一次性报错并说明改法，而不是让每个贡献者各报一次。
 
-**已知边界（未实现，故写在此处）**：§6.2 里 `Forwarded headers / request limits` 与 `correlation + tracing` 两步仍归宿主，框架没有对应贡献者。这不是纯洁癖：反代之后匿名请求的 `AtriumPrincipalIdempotencyPartitionResolver` 会以 `Connection.RemoteIpAddress` 分区，未启用 `UseForwardedHeaders` 时所有匿名流量共享一个幂等分区。宿主必须自行启用转发头，或在 `UseAtriumPipeline(configure)` 之前插入它。
+**转发头与相关性（顺序 50 与 60，已在框架内）**。`ForwardedHeadersPipelineContributor` 默认不开：`X-Forwarded-*` 是客户端的请求头，不是传输层观测到的事实，一开就等于让调用方自选自己的来源地址——限流分区、匿名幂等分区、审计行的 `RemoteIp` 全都会跟着这个伪造值走。因此它要求宿主在 `Atrium:AspNetCore:ForwardedHeaders` 里点名 `KnownProxies` 或 `KnownNetworks`（CIDR），一个都不点名却在组合期直接报错而不是"全信"；只有 `TrustAnyProxy`（开发机前没有反代）允许空名单，且必须显式写。`X-Forwarded-Proto/Host` 是另一个信任决定（应用 URL 与协议），默认不带，需要 `TrustSchemeAndHost`。不做这一步的后果是具体的：反代之后所有匿名流量共享同一个幂等分区与同一份限流预算。`CorrelationPipelineContributor` 在异常处理器之外采纳调用方给的 `X-Correlation-Id`（带换行或超过 128 字符的视为没给）、把它写进响应头，并让同一 flow 的每个组件读到同一个值——审计行、错误日志与客户端拿到的 id 不一致，正是支持工单无法回答的那一刻。
 
 扫描未产出任何贡献者时（关掉约定扫描、裁剪/AOT 下 `Assembly.Load` 失败等），`UseAtriumPipeline()` 退回硬编码的六个框架步骤，此时卫星包的 middleware 会静默缺失——审计表一直空着、密文无人解密，而服务本身启动正常。因此框架步骤照常补齐，但只要被扫描到的贡献者集合里没有对应位置、而该位置所需的服务又确实注册了，就记一条 `LogWarning` 指名缺了哪一项（探测类型用程序集限定名，`Atrium.AspNetCore` 不因此引用卫星包）。
 
@@ -914,7 +915,7 @@ URL 的查询串在写库前逐值过脱敏器（`?refreshToken=…` 变 `?refre
 - 解析链 `用户行 → 租户行 → 主机行 → 部署配置（`Atrium:Settings:<name>`）→ 声明默认值`；只存覆盖，删行就回到上一层，不存"默认的副本"。
 - 存储用单列非空 `OwnerKey`（`host` / `t:{tenantId}` / `u:{userId}` / `t:{tenantId}:u:{userId}`）+ `(OwnerKey, Name)` 唯一索引：可空两列的唯一索引允许两条主机行（NULL 与 NULL 不相等），正是要避免的"两台节点不一致"；`u:{userId}` 这一档是给单租户部署的，没有租户也要能存主体偏好，否则宿主上下文里的用户级设置直接不可用。大小写折叠在**声明期**兜底：`AtriumSettingDefinitionContext.Add` 按不区分大小写查重，因为 MySQL/OceanBase 默认排序规则会把只差大小写的名字折成同一行，留到运行时才显形就是一行设置莫名失效。
 - `IAtriumCache` 在设置里是**可选**注入（与权限缓存不同）：没有 provider 时每次读走库，代价是一次查询而不是正确性；写入按 `setting:t{tenant}:u{user}:` 前缀失效。`AtriumSettingsOptions.CacheDuration` 默认 30 秒，设 0 关闭——设置通常是为了"现在就生效"而改的。
-- 安全边界：`GetAllAsync()` 默认剔除 `IsSensitive` 项，要拿敏感值必须显式 `includeSensitive: true`，管理 API 不得把这个参数透传给客户端；`IsVisibleToClients=false` 供 HTTP 层再筛一层。**注意**：写敏感设置的端点必须标 `[DisableAtriumAuditing]`，否则审计的请求体/响应里会带着原文（脱敏器按属性名判断，`{"name":"Mail.Password","value":"..."}` 里的键是 `value`，认不出来）。
+- 安全边界：`GetAllAsync()` 默认剔除 `IsSensitive` 项，要拿敏感值必须显式 `includeSensitive: true`，管理 API 不得把这个参数透传给客户端。`IsVisibleToClients` 目前是**给宿主读的声明**：框架自身没有面向客户端的设置端点，因此没有任何代码消费它——宿主自建设置 API 时按它过滤，或者在我们真加设置端点时由那个端点强制。在它被强制之前，不要把它当成安全边界（挡敏感值的是 `IsSensitive`）。**注意**：写敏感设置的端点必须标 `[DisableAtriumAuditing]`，否则审计的请求体/响应里会带着原文（脱敏器按属性名判断，`{"name":"Mail.Password","value":"..."}` 里的键是 `value`，认不出来）。
 
 ### 11.3 对象存储
 
@@ -979,7 +980,7 @@ URL 的查询串在写库前逐值过脱敏器（`?refreshToken=…` 变 `?refre
 - refresh token 在“失效 + 宽限期”之后才删，默认 14 天：被替换的旧令牌是重放即偷链的证据，证据要活过客户端真离线两周再回来的诚实场景。
 - 审计日志默认永不删除，`AuditLogRetention` 由人设定；一旦设定也只删本 `Application` 的行——多应用共用一张表是既有设计，谁都没权删邻居的审计史。删除按“子表先、根表后”放在同一事务里，中断的批次不会留下指向已消失根行的子记录。
 
-三个删除谓词各自的索引（`AtriumIdempotency.ExpiresAt`、`AtriumRefreshToken.ExpiresAt`、`AtriumAuditLog(Application, ExecutionTime)`）已写进实体：跨租户扫描用不上 `(TenantId, ExecutionTime)` 的前导列，没索引就是全表扫 + 排序，一轮最多 100 批。默认口径（明确取舍）：清理**默认开启**，因为这三张表只会涨不会落；但真正的破坏性一档仍由人触发——审计日志没有 `AuditLogRetention` 就一条都不删。表还不存在（还没跑迁移）时参与者失败被记为错误、其余参与者照跑，下一轮再来；有了租约，这种刷屏从每副本一次变成整簇一次。
+三个删除谓词各自的索引（`AtriumIdempotency.ExpiresAt`、`AtriumRefreshToken.ExpiresAt`、`AtriumAuditLog(Application, ExecutionTime)`）已写进实体：跨租户扫描用不上 `(TenantId, ExecutionTime)` 的前导列，没索引就是全表扫 + 排序，一轮最多 100 批。每种数据单独可关：`IdempotencyGracePeriod`、`RefreshTokenGracePeriod`、`AuditLogRetention` 都是可空时长，`null` 表示这一类永久保留、其余照旧清理——一个运维眼里的垃圾，另一个眼里的证据，不该用一个总开关绑架三张表。默认口径（明确取舍）：清理**默认开启**，因为这三张表只会涨不会落；但真正的破坏性一档仍由人触发——审计日志没有 `AuditLogRetention` 就一条都不删。表还不存在（还没跑迁移）时参与者失败被记为错误、其余参与者照跑，下一轮再来；有了租约，这种刷屏从每副本一次变成整簇一次。
 
 ## 12. 性能、可观测性与 .NET 11
 

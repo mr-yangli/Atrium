@@ -122,8 +122,12 @@ public static class AtriumConventionScanner
 
         var lifetime = attribute?.Lifetime ?? ServiceLifetime.Scoped;
         var order = attribute?.Order ?? 0;
-        var contracts = attribute is { Services.Length: > 0 }
-            ? attribute.Services
+        // Only an explicit list widens what this type is a service for. An attribute that names a lifetime or
+        // an order is a modifier on the normal rules, not a declaration that every interface the type happens
+        // to implement — IDisposable, IHostedService through a base class — is a published contract.
+        var explicitServices = attribute is { Services.Length: > 0 };
+        var contracts = explicitServices
+            ? attribute!.Services
             : [.. ImplementedInterfaces(type)];
 
         foreach (var contract in contracts)
@@ -139,12 +143,25 @@ public static class AtriumConventionScanner
 
             if (CollectionLifetime(contract, out var collectionLifetime))
             {
+                if (attribute is not null && attribute.Lifetime != collectionLifetime)
+                {
+                    // The contract decides how its implementations are consumed, so a class that asks for a
+                    // different lifetime is contradicting the collection rather than itself: registering it
+                    // silently would produce a singleton holding scoped dependencies, which either throws
+                    // under scope validation in development or captures them in production.
+                    throw new AtriumModuleException(
+                        $"'{type.FullName}' declares {nameof(AtriumRegisterServicesAttribute)} " +
+                        $"{attribute.Lifetime} for '{contract.FullName}', which is a " +
+                        $"{nameof(AtriumCollectionContractAttribute)} of {collectionLifetime} lifetime. "
+                        + "Remove the lifetime from the class or change the contract.");
+                }
+
                 // A collection contract expects every implementation, so two candidates are not ambiguity.
                 candidates.Add(new Candidate(contract, type, collectionLifetime, IsCollection: true, order, "collection"));
                 continue;
             }
 
-            if (attribute is null && !IsNameMatch(contract, type))
+            if (!explicitServices && !IsNameMatch(contract, type))
             {
                 // Interfaces a type happens to implement (IDisposable, framework hooks) are not services.
                 continue;
@@ -181,11 +198,16 @@ public static class AtriumConventionScanner
     }
 
     static IEnumerable<Type> ImplementedInterfaces(Type type)
-        // Only contracts the type declares directly are considered, so a base class's interfaces are not
-        // promoted into services of the derived type by accident.
-        => type.GetInterfaces()
-            .Where(static candidate => candidate.IsPublic || candidate.IsNestedPublic)
+    {
+        // Only contracts the type declares itself are considered: an inherited set belongs to the base
+        // class, and promoting it here would register a derived type as a service nobody asked for. This is
+        // what makes 'class Job : BackgroundService' not an IHostedService registration.
+        var inherited = type.BaseType?.GetInterfaces() ?? [];
+        return type.GetInterfaces()
+            .Where(candidate => (candidate.IsPublic || candidate.IsNestedPublic)
+                && !Array.Exists(inherited, baseContract => baseContract == candidate))
             .OrderBy(static candidate => candidate.FullName, StringComparer.Ordinal);
+    }
 
     static bool DerivesFromContext(Type type)
     {

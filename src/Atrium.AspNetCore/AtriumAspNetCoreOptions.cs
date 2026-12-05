@@ -28,6 +28,18 @@ public sealed class AtriumAspNetCoreOptions
     public bool UseRouting { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets whether the request's correlation identifier is adopted for the whole flow and echoed on
+    /// the response. Null runs it whenever a provider is registered, which <c>Atrium.Security</c> always is.
+    /// </summary>
+    public bool? UseCorrelation { get; set; }
+
+    /// <summary>
+    /// Whether and from whom <c>X-Forwarded-*</c> headers are trusted. Off unless the host names the proxy,
+    /// because a forwarded header is a claim the client makes, not a fact the transport observed.
+    /// </summary>
+    public AtriumForwardedHeadersOptions ForwardedHeaders { get; set; } = new();
+
+    /// <summary>
     /// Gets or sets whether the authentication middleware runs. Null uses it whenever at least one
     /// authentication scheme is registered, so a host without sign-in pays nothing for the branch.
     /// </summary>

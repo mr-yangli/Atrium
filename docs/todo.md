@@ -11,7 +11,7 @@
 - [x] 实现 `AtriumError` / `AtriumResult<T>` 基础结果契约。
 - [x] 实现统一 HTTP envelope、应用结果映射和全局异常处理。
 - [x] 实现显式强类型对象映射契约、scoped DI 注册及重复映射检测。
-- [x] 新增 `Atrium.ObjectMapping.Mapperly`，生成 Mapperly 实现及 `AddAtriumObjectMappers()` 编译期注册扩展。
+- [x] 新增 `Atrium.ObjectMapping.Mapperly`，生成 Mapperly 实现与按程序集命名的编译期注册扩展（`Add{Assembly}ObjectMappers()`，避免跨模块同名符号 CS0121）。
 - [x] 启用 `runtime-async=on` 默认编译特性。
 - [x] 测试册升级到 xUnit v3 + Microsoft.Testing.Platform（`global.json` 的 `test.runner` 开关、真靶缺失时报 skip、运行口径见 [testing.md](./testing.md)）。
 
@@ -54,7 +54,13 @@
 - [x] 数据保留落地：`IAtriumRetentionParticipant` 约定注册、`AtriumRetentionRunner` 分批跨库一轮、`Atrium:Retention` 节律；幂等只删已完成、审计只删本应用、refresh token 过宽限期（见 §11.7）。
 - [x] QuickSql 可由配置注册（`Atrium:QuickSql` 的 DbKind/连接串/SchemaSync/CommandTimeoutSeconds），常规部署不再写数据访问代码（见 §5.4）。
 - [x] 保留清理加跨实例互斥：`IAtriumRetentionGate` + `AtriumRetentionLease`，一轮一个实例，租约到期自然放行、被顶替的持有者释放不掉活租约（见 §11.7）。
-- [ ] `Forwarded headers / request limits` 与相关性追踪还没有框架贡献者，反代部署需宿主自配（见 §6.2.1 的已知边界）。
+- [x] 转发头与相关性补上框架贡献者（顺序 50/60）：默认不开、必须点名代理，相关性 id 采纳并回写响应头（见 §6.2.1）。
+- [x] 管线步骤改为"可解析才算生效"：只引用不配库的宿主不再每请求 500，显式要求却建不起来时启动即报（见 §6.2.1）。
+- [x] 保留清理每种数据单独可关（可空时长），并登记框架占位（`TryAddFrameworkDefault`/`ReplaceFrameworkDefault`）让模块只替换自己的默认（见 §3.4、§11.7）。
+- [x] 审查组三（validation / object-mapping / data / generators / conventions）已跑完并落地两条高危：约定扫描不再因 `[AtriumRegisterServices]` 放开契约发现（`IDisposable`、经基类的 `IHostedService` 不再被发成服务）、mapper 注册类型与方法按程序集命名（跨模块 CS0121 不可能发生）；另加两条：基类接口不提升、类生命周期与集合契约冲突时组合期抛错。
+- [ ] 审查组三的中等项仍未动：DataAnnotations 标在路由/查询标量参数上不生效（校验器只看值的类型）、`IAtriumValidator<in T>` 的逆变不被 DI 兑现、基接口上声明的 `[AtriumRoute]` 端点被静默跳过、接口级 `[Authorize]` 分支不可达、`ATRIUMMAP001` 对仅不可注册的泛型 mapper 直接判错、跨程序集重复 mapper 只能在组合期发现。
+- [ ] 审查组三**驳回**的说法（已实测）：继承属性的 `[Required]` 确实会被校验；`CancellationToken` 没有被误绑定；软删除同时改写入路径不只是读；重复设置名确实启动即失败。
+- [ ] 请求上限（`HttpMethodsStageMaxRequestBytes`、并发上限）仍是宿主责任，没有对应贡献者。
 
 ## Phase 5 — 队列、后台作业、通知与存储
 

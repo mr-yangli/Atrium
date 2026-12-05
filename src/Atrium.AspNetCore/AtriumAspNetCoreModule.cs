@@ -5,6 +5,7 @@ using Atrium.AspNetCore.HttpApi;
 using Atrium.AspNetCore.Idempotency;
 using Atrium.AspNetCore.Security;
 using Atrium.Modularity;
+
 using Atrium.MultiTenancy;
 using Atrium.Security;
 using Atrium.Validation;
@@ -33,7 +34,9 @@ public sealed class AtriumAspNetCoreModule : AtriumModule
     {
         context.Services.AddExceptionHandler<AtriumExceptionHandler>();
         context.Services.AddHttpContextAccessor();
-        context.Services.Replace(
+        // The security module's ambient subject is the placeholder this module exists to improve on, while a
+        // subject the host registered is the deployment's own decision and stays in place.
+        context.Services.ReplaceFrameworkDefault(
             ServiceDescriptor.Scoped<ICurrentUser, HttpContextCurrentUser>());
 
         context.Bind<AtriumAspNetCoreOptions>();

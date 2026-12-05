@@ -23,7 +23,14 @@ public sealed class AtriumIdempotencyRetentionParticipant(IOptions<AtriumRetenti
         int batchSize,
         CancellationToken cancellationToken)
     {
-        var cutoff = utcNow - options.Value.IdempotencyGracePeriod;
+        // Null is the switch: an operator who wants these rows kept keeps them, without also turning off
+        // the refresh-token and audit sweeps that share the schedule.
+        if (options.Value.IdempotencyGracePeriod is not { } gracePeriod)
+        {
+            return 0;
+        }
+
+        var cutoff = utcNow - gracePeriod;
         var orm = session.Orm;
 
         // Completed rows only. An in-progress record holds a live lease, and its ExpiresAt is the deadline of

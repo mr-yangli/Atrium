@@ -26,7 +26,12 @@ public sealed class AtriumRefreshTokenRetentionParticipant(IOptions<AtriumRetent
         int batchSize,
         CancellationToken cancellationToken)
     {
-        var cutoff = utcNow - options.Value.RefreshTokenGracePeriod;
+        if (options.Value.RefreshTokenGracePeriod is not { } gracePeriod)
+        {
+            return 0;
+        }
+
+        var cutoff = utcNow - gracePeriod;
         var orm = session.Orm;
         var keys = await orm.Select<AtriumRefreshToken>()
             .Where(token => token.ExpiresAt < cutoff && (token.RevokedAt == null || token.RevokedAt < cutoff))

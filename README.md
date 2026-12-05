@@ -96,7 +96,8 @@ app.Run();
 - 结构同步是"把实体契约对齐到库"，不是版本化 migration 系统；删列/改主键等破坏性变更需要宿主提供带校验和的 SQL 步骤（§5.4）。
 - 角色成员关系经 access token 声明进入权限判定，因此移除角色的最迟生效窗口是 access token 寿命；权限缓存另有代次化失效，但两者是独立的闸（§8）。
 - 每租户独立数据库：保留轮已覆盖自带库的租户（一次通过逐个库删除），迁移入口的真多库连接选择仍只有水合与 fail-closed 断言。
-- 管线由 `UseAtriumPipeline()` 一行组合，但 `Forwarded headers / request limits` 与相关性追踪两步没有框架贡献者，仍归宿主：反代之后不自配 `UseForwardedHeaders`，匿名请求的幂等分区会共享同一个来源 IP（§6.2.1）。
+- 管线由 `UseAtriumPipeline()` 一行组合，含转发头与相关性两步；但**请求大小/并发上限仍是宿主责任**。转发头默认不开且必须点名代理——不点名就等于全信，限流与匿名幂等分区会被调用方自选（§6.2.1）。
+- 模块只替换自己登记过的占位实现（`TryAddFrameworkDefault`/`ReplaceFrameworkDefault`）：宿主显式注册的 `ICurrentUser`、`IPermissionGrantStore`、`ITenantMemberValidator` 不会被框架盖掉（§3.4）。
 - 生成的端点默认进工作单元；隔离级别默认 `Unspecified`，因为命名级别是要求而不是提示——存储不支持时直接拒绝开事务（§9.3）。
 - 数据保留：清理默认开启，但只删确定是垃圾的两类；审计日志除非显式设 `AuditLogRetention` 否则一条不删。多副本靠 `AtriumRetentionLease` 租约轮流跑，不是每副本各扫一遍（§11.7）。
 - 跨租户数据访问只有 `IAtriumCrossTenantScope.RunAsync` 会挂起租户过滤与写闸，它会写一条 warning 级日志；`RunForTenantAsync` 保持隔离。

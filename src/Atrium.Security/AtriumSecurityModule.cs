@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Atrium.Modularity;
 
@@ -15,6 +16,7 @@ public sealed class AtriumSecurityModule : AtriumModule
     {
         context.Services.TryAddSingleton<IAtriumExecutionContext, AtriumExecutionContext>();
         context.Services.TryAddSingleton<IAtriumCorrelationIdProvider, AtriumCorrelationIdProvider>();
-        context.Services.TryAddScoped<ICurrentUser, AmbientCurrentUser>();
+        context.Services.TryAddFrameworkDefault(
+            ServiceDescriptor.Scoped<ICurrentUser, AmbientCurrentUser>());
     }
 }

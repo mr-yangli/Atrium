@@ -44,11 +44,11 @@ public sealed class AtriumIdentityModule : AtriumModule
             .ValidateOnStart();
 
         // Module order decides who registers first, and the tenancy module's fail-closed default would
-        // otherwise keep winning: replace so account data is what membership checks read.
-        services.Replace(ServiceDescriptor.Scoped<ITenantMemberValidator, AtriumTenantMemberValidator>());
-
-        // Identity supplies the grant rows that the authorization providers read; the framework default
-        // grants nothing, so replacing it is the point of registering this module.
-        services.Replace(ServiceDescriptor.Scoped<IPermissionGrantStore, AtriumPermissionGrantStore>());
+        // otherwise keep winning, so this replaces it — but only a framework default. A host that supplied
+        // its own membership check or grant store keeps it: that choice is the deployment speaking.
+        services.ReplaceFrameworkDefault(
+            ServiceDescriptor.Scoped<ITenantMemberValidator, AtriumTenantMemberValidator>());
+        services.ReplaceFrameworkDefault(
+            ServiceDescriptor.Scoped<IPermissionGrantStore, AtriumPermissionGrantStore>());
     }
 }

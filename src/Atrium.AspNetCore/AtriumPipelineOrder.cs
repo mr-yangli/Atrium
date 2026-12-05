@@ -9,6 +9,18 @@ namespace Atrium.AspNetCore;
 /// </remarks>
 public static class AtriumPipelineOrder
 {
+    /// <summary>
+    /// Forwarded headers: the very first step, because everything downstream trusts the caller address it
+    /// produces — rate-limit partition, anonymous idempotency partition, the audit row's remote ip.
+    /// </summary>
+    public const int ForwardedHeaders = 50;
+
+    /// <summary>
+    /// Correlation: adopted before anything can fail, so the identifier is on the response even when
+    /// authentication or the exception handler ends the request.
+    /// </summary>
+    public const int Correlation = 60;
+
     /// <summary>Authentication: nothing downstream may trust the principal before this.</summary>
     public const int Authentication = 100;
 

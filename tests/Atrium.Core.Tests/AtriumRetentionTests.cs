@@ -140,6 +140,25 @@ public sealed class AtriumRetentionTests : IDisposable
     }
 
     [Fact]
+    public async Task ANullGracePeriod_StopsThatKindOfCleanupAlone()
+    {
+        // One operator's garbage is another's forensic trail. Each kind has its own switch, and turning one
+        // off must not silence the others that share the schedule.
+        using var provider = Build(after: services => services.PostConfigure<AtriumRetentionOptions>(options =>
+        {
+            options.IdempotencyGracePeriod = null;
+            options.RefreshTokenGracePeriod = TimeSpan.FromDays(14);
+        }));
+        var now = _clock.GetUtcNow().UtcDateTime;
+        await InsertAsync(provider, null, Record("kept", now.AddMinutes(-1)));
+        await InsertAsync(provider, TenantOne, Token(TenantOne.Id, "dropped", now.AddDays(-30)));
+
+        Assert.Equal(1, await RunAsync(provider));
+        Assert.Equal(["kept"], await ReadAsync<AtriumIdempotencyRecord, string>(provider, null, static record => record.Id));
+        Assert.Equal([], await ReadAsync<AtriumRefreshToken, string>(provider, null, static token => token.TokenHash));
+    }
+
+    [Fact]
     public async Task Pass_LeavesIdempotencyRecordsWhoseOperationIsStillRunning()
     {
         // An in-progress row holds a live lease whose ExpiresAt is the deadline of that lease. A request

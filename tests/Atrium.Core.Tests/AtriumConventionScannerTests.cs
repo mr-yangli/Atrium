@@ -220,6 +220,103 @@ public sealed class AtriumConventionScannerTests
         Assert.Contains("does not implement", exception.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void AttributeWithoutAnExplicitListDoesNotPublishEveryImplementedInterface()
+    {
+        // The attribute states a lifetime and an order for the contracts the rules already find. Treating its
+        // mere presence as "publish everything this type implements" registers IDisposable as a service, and
+        // a class deriving from BackgroundService would register IHostedService — a job started by accident.
+        var services = new ServiceCollection();
+        AtriumConventionScanner.Register(
+            services,
+            typeof(AtriumConventionScannerTests).Assembly,
+            new AtriumConventionDiscovery { Assemblies = [Compile("""
+                using Atrium.Conventions;
+                using Microsoft.Extensions.DependencyInjection;
+                using System;
+
+                public interface IWidget { }
+                public interface IIncidental { }
+
+                [AtriumRegisterServices(ServiceLifetime.Singleton, Order = 5)]
+                public sealed class Widget : IWidget, IIncidental, IDisposable
+                {
+                    public void Dispose() { }
+                }
+                """)] });
+
+        Assert.Single(services, static descriptor => descriptor.ServiceType.Name == "IWidget");
+        Assert.DoesNotContain(services, static descriptor => descriptor.ServiceType.Name == "IIncidental");
+        Assert.DoesNotContain(services, static descriptor => descriptor.ServiceType.Name == "IDisposable");
+    }
+
+    [Fact]
+    public void ExplicitServiceListReplacesTheDiscoveredContracts()
+    {
+        var services = new ServiceCollection();
+        AtriumConventionScanner.Register(
+            services,
+            typeof(AtriumConventionScannerTests).Assembly,
+            new AtriumConventionDiscovery { Assemblies = [Compile("""
+                using Atrium.Conventions;
+                using Microsoft.Extensions.DependencyInjection;
+
+                public interface IWidget { }
+                public interface IReport { }
+
+                [AtriumRegisterServices(Services = [typeof(IReport)])]
+                public sealed class Widget : IWidget, IReport { }
+                """)] });
+
+        Assert.Contains(services, static descriptor =>
+            descriptor.ServiceType.Name == "IReport" && descriptor.ImplementationType?.Name == "Widget");
+        Assert.DoesNotContain(services, static descriptor => descriptor.ServiceType.Name == "IWidget");
+    }
+
+    [Fact]
+    public void InterfacesInheritedFromABaseClassAreNotPromotedToTheDerivedType()
+    {
+        var services = new ServiceCollection();
+        AtriumConventionScanner.Register(
+            services,
+            typeof(AtriumConventionScannerTests).Assembly,
+            new AtriumConventionDiscovery { Assemblies = [Compile("""
+                public interface IFromBase { }
+                public interface IDerived { }
+
+                public abstract class Base : IFromBase { }
+
+                public sealed class Derived : Base, IDerived { }
+                """)] });
+
+        Assert.DoesNotContain(services, static descriptor =>
+            descriptor.ServiceType.Name == "IFromBase" && descriptor.ImplementationType?.Name == "Derived");
+        Assert.Contains(services, static descriptor =>
+            descriptor.ServiceType.Name == "IDerived" && descriptor.ImplementationType?.Name == "Derived");
+    }
+
+    [Fact]
+    public void ClassLifetimeConflictingWithACollectionContractFailsAtComposition()
+    {
+        // The contract decides how its implementations are consumed. Registering a scoped class into a
+        // singleton collection either throws under ValidateScopes or silently captures its dependencies.
+        var services = new ServiceCollection();
+        var exception = Assert.Throws<AtriumModuleException>(() => AtriumConventionScanner.Register(
+            services,
+            typeof(AtriumConventionScannerTests).Assembly,
+            new AtriumConventionDiscovery { Assemblies = [Compile("""
+                using Atrium.Conventions;
+                using Microsoft.Extensions.DependencyInjection;
+
+                [AtriumCollectionContract(ServiceLifetime.Singleton)]
+                public interface ICollector { }
+
+                [AtriumRegisterServices(ServiceLifetime.Scoped)]
+                public sealed class Collector : ICollector { }
+                """)] }));
+        Assert.Contains("lifetime", exception.Message, StringComparison.Ordinal);
+    }
+
     static Assembly Compile(string source)
     {
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)

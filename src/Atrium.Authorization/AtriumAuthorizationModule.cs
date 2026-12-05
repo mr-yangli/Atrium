@@ -49,7 +49,8 @@ public sealed class AtriumAuthorizationModule : AtriumModule
             static provider => provider.GetRequiredService<AtriumPermissionCache>());
         services.TryAddSingleton<IAtriumPermissionCacheInvalidator>(
             static provider => provider.GetRequiredService<AtriumPermissionCache>());
-        services.TryAddScoped<IPermissionGrantStore, EmptyPermissionGrantStore>();
+        services.TryAddFrameworkDefault(
+            ServiceDescriptor.Scoped<IPermissionGrantStore, EmptyPermissionGrantStore>());
 
         // A bare permission name must resolve to a policy without the host remembering one more line, so
         // the authorization pipeline is wired here rather than left to a call that can be forgotten. The

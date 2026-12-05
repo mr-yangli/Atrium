@@ -318,12 +318,12 @@ public sealed class AtriumApplicationEndpointGenerator : IIncrementalGenerator
             .AppendLine("namespace Atrium.AspNetCore.HttpApi;")
             .AppendLine()
             .Append("public static class AtriumGenerated")
-            .Append(GetAssemblyIdentifier(compilation.AssemblyName))
+            .Append(GeneratorIdentifiers.ForAssembly(compilation.AssemblyName))
             .AppendLine("ApplicationEndpointExtensions")
             .AppendLine("{")
             .AppendLine("    /// <summary>Maps application service endpoints discovered by the Atrium source generator.</summary>")
             .Append("    public static global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder Map")
-            .Append(GetAssemblyIdentifier(compilation.AssemblyName))
+            .Append(GeneratorIdentifiers.ForAssembly(compilation.AssemblyName))
             .AppendLine("ApplicationEndpoints(")
             .Append("        this global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder ")
             .Append(endpointRouteBuilderName)
@@ -347,20 +347,6 @@ public sealed class AtriumApplicationEndpointGenerator : IIncrementalGenerator
         context.AddSource(GeneratedSourceHintName, SourceText.From(source.ToString(), Encoding.UTF8));
     }
 
-    private static string GetAssemblyIdentifier(string? assemblyName)
-    {
-        var identifier = new string((assemblyName ?? "Application")
-            .Where(static character => char.IsLetterOrDigit(character) || character == '_')
-            .ToArray());
-        if (identifier.Length == 0)
-        {
-            return "Application";
-        }
-
-        return char.IsLetter(identifier[0]) || identifier[0] == '_'
-            ? identifier
-            : "Application" + identifier;
-    }
 
     private static IEnumerable<IMethodSymbol> GetServiceMethods(INamedTypeSymbol serviceType)
     {

@@ -62,6 +62,8 @@ public static class AtriumPipelineApplicationBuilderExtensions
             // and those are exactly the ones such a host did not compose.
             contributors =
             [
+                new ForwardedHeadersPipelineContributor(),
+                new CorrelationPipelineContributor(),
                 new AuthenticationPipelineContributor(),
                 new TenantResolutionPipelineContributor(),
                 new AuthorizationPipelineContributor(),
@@ -80,6 +82,13 @@ public static class AtriumPipelineApplicationBuilderExtensions
         foreach (var contributor in contributors.OrderBy(static contributor => contributor.Order))
         {
             contributor.Configure(context);
+        }
+
+        if (context.Unavailable is { Count: > 0 } notes)
+        {
+            services.GetService<ILogger<AtriumPipelineContext>>()?.LogWarning(
+                "The pipeline is missing steps the host has services for: {Notes}.",
+                string.Join("; ", notes));
         }
 
         MapContributedEndpoints(application, context);

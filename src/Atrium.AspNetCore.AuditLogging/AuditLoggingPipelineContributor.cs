@@ -21,9 +21,27 @@ public sealed class AuditLoggingPipelineContributor : IAtriumPipelineContributor
     public void Configure(AtriumPipelineContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (context.IsEnabled(context.Options.UseAuditLogging, typeof(IAtriumAuditLogWriter)))
+        var requested = context.Options.UseAuditLogging;
+        if (requested == false)
         {
-            context.Application.UseAtriumAuditLogging();
+            return;
         }
+
+        if (!context.IsResolvable(typeof(IAtriumAuditLogWriter)))
+        {
+            if (requested == true)
+            {
+                throw new InvalidOperationException(
+                    "Audit logging is enabled but its writer cannot be built. The audit store needs a "
+                    + "database: register QuickSql, or set Atrium:AspNetCore:AuditLogging to false.");
+            }
+
+            context.NoteUnavailable(
+                "audit logging",
+                "its writer cannot be built in this host (a referenced package is not a configured one)");
+            return;
+        }
+
+        context.Application.UseAtriumAuditLogging();
     }
 }

@@ -50,13 +50,15 @@ public sealed class AtriumRetentionOptions
     public int MaxBatchesPerRun { get; set; } = 100;
 
     /// <summary>
-    /// Gets or sets how long an idempotency record is kept after its key expired. Zero is enough: the key
-    /// is free to reuse from the moment it expires, so a client retrying after that is a new request.
+    /// Gets or sets how long an idempotency record is kept after its key expired. Zero is enough: the key is
+    /// free to reuse from the moment it expires, so a client retrying after that is a new request. Null keeps
+    /// every record, which is how an operator turns this one cleanup off without stopping the others.
     /// </summary>
-    public TimeSpan IdempotencyGracePeriod { get; set; } = TimeSpan.Zero;
+    public TimeSpan? IdempotencyGracePeriod { get; set; } = TimeSpan.Zero;
 
     /// <summary>
-    /// Gets or sets how long an expired or revoked refresh token is kept after it stopped being usable.
+    /// Gets or sets how long an expired or revoked refresh token is kept after it stopped being usable, or
+    /// <see langword="null"/> to keep every token forever.
     /// </summary>
     /// <remarks>
     /// A replaced token presented again is what proves a chain was stolen, and that proof is the row. The
@@ -64,7 +66,7 @@ public sealed class AtriumRetentionOptions
     /// and the family it belonged to is not revoked. Fourteen days covers a client that comes back from a
     /// long offline period, which is the honest case that looks like theft.
     /// </remarks>
-    public TimeSpan RefreshTokenGracePeriod { get; set; } = TimeSpan.FromDays(14);
+    public TimeSpan? RefreshTokenGracePeriod { get; set; } = TimeSpan.FromDays(14);
 
     /// <summary>
     /// Gets or sets how long audit logs are kept, counted from the start of the operation. Null keeps them
@@ -97,7 +99,7 @@ public sealed class AtriumRetentionOptions
 
         if (IdempotencyGracePeriod < TimeSpan.Zero || RefreshTokenGracePeriod < TimeSpan.Zero)
         {
-            throw new ArgumentException("A retention grace period cannot be negative.");
+            throw new ArgumentException("A retention grace period cannot be negative. Use null to keep rows forever.");
         }
 
         if (AuditLogRetention is { } retention && retention < TimeSpan.FromDays(1))
