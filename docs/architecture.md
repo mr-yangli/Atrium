@@ -969,6 +969,8 @@ URL 的查询串在写库前逐值过脱敏器（`?refreshToken=…` 变 `?refre
 
 只有三类数据会无上限生长：幂等记录、refresh token、审计日志。`IAtriumRetentionParticipant` 由约定扫描登记，`AtriumRetentionRunner` 一轮把每个参与者按 `BatchSize` 分批删到 `MaxBatchesPerRun` 上限；`AtriumRetentionService`（`BackgroundService`）按 `Atrium:Retention` 的节律跑，`Enabled = false` 时宿主可从自己的调度器调用 runner。
 
+**跨实例互斥**：`AtriumRetentionRunner` 开跑前先取 `Atrium:Retention` 的 `IAtriumRetentionGate` 租约（表 `AtriumRetentionLease`，一行一个作业名），拿不到就跳过本轮并记 Debug。取租约是一条 `UPDATE ... WHERE Name = @name AND ExpiresAt <= @now`，不是先读后写——先读后写正是两个实例都自认为赢了的窗口；行级串行让败者的谓词重算后匹配 0 行。行不存在时才 INSERT，唯一键冲突说明别人刚建了活租约，本轮同样跳过。结束早释放（写回 `now` 并把 Owner 写进谓词，被顶替的死租约释放不掉活租约），进程被杀则靠窗口自然到期。租约时长用 `Interval`：一轮跑得比节律还久时可能被第二个实例加入，删除谓词本身幂等，重叠只是浪费，不是错误。宿主已有单跑保证（自己的调度器）时替换 `IAtriumRetentionGate` 即可。
+
 一轮覆盖所有可达数据库：先共享库，再每个自带数据库的租户；每个目标新建作用域并在解析服务之前切换租户（连接在构建时挑选），删除在跨租户会话里进行——过期行属于所有租户，也属于任何一个都不合适，挂起过滤与写守卫并按 §8.3 的规则记一条警告。批次短于 `BatchSize` 即表示该表已删尽；被别的节点抢先删过会让批次“变短”，剩下的由下一轮取。
 
 三条不变量，都由用例固定：
@@ -977,7 +979,7 @@ URL 的查询串在写库前逐值过脱敏器（`?refreshToken=…` 变 `?refre
 - refresh token 在“失效 + 宽限期”之后才删，默认 14 天：被替换的旧令牌是重放即偷链的证据，证据要活过客户端真离线两周再回来的诚实场景。
 - 审计日志默认永不删除，`AuditLogRetention` 由人设定；一旦设定也只删本 `Application` 的行——多应用共用一张表是既有设计，谁都没权删邻居的审计史。删除按“子表先、根表后”放在同一事务里，中断的批次不会留下指向已消失根行的子记录。
 
-三个删除谓词各自的索引（`AtriumIdempotency.ExpiresAt`、`AtriumRefreshToken.ExpiresAt`、`AtriumAuditLog(Application, ExecutionTime)`）已写进实体：跨租户扫描用不上 `(TenantId, ExecutionTime)` 的前导列，没索引就是全表扫 + 排序，一轮最多 100 批。表还不存在（还没跑迁移）时参与者失败被记为错误、其余参与者照跑，下一轮再来。
+三个删除谓词各自的索引（`AtriumIdempotency.ExpiresAt`、`AtriumRefreshToken.ExpiresAt`、`AtriumAuditLog(Application, ExecutionTime)`）已写进实体：跨租户扫描用不上 `(TenantId, ExecutionTime)` 的前导列，没索引就是全表扫 + 排序，一轮最多 100 批。默认口径（明确取舍）：清理**默认开启**，因为这三张表只会涨不会落；但真正的破坏性一档仍由人触发——审计日志没有 `AuditLogRetention` 就一条都不删。表还不存在（还没跑迁移）时参与者失败被记为错误、其余参与者照跑，下一轮再来；有了租约，这种刷屏从每副本一次变成整簇一次。
 
 ## 12. 性能、可观测性与 .NET 11
 

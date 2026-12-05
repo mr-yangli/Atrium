@@ -22,7 +22,8 @@ public sealed class AtriumRetentionOptions
     /// <summary>
     /// Gets or sets whether the built-in schedule runs. Leave it on and set an <see cref="Interval"/>, or
     /// turn it off and call <see cref="AtriumRetentionRunner.RunAsync"/> from a scheduler the host already
-    /// has.
+    /// has. Replicas coordinate through <see cref="IAtriumRetentionGate"/>, so leaving it on with several
+    /// instances does not multiply the work.
     /// </summary>
     public bool Enabled { get; set; } = true;
 

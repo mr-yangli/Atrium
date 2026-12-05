@@ -158,6 +158,45 @@ public sealed class AtriumRetentionTests : IDisposable
     }
 
     [Fact]
+    public async Task Pass_IsSkippedWhileAnotherInstanceHoldsTheLease()
+    {
+        // Replicas of one deployment wake on the same schedule. Without a lease they scan and delete the
+        // same rows at the same time, which is duplicated work at best and overlapping key-set deletes on
+        // a server that deadlocks over them at worst.
+        using var provider = Build();
+        await InsertAsync(provider, null, Record("expired", _clock.GetUtcNow().UtcDateTime.AddMinutes(-1)));
+
+        var permit = await AcquireAsync(provider, TimeSpan.FromMinutes(30));
+        Assert.NotNull(permit);
+        Assert.Equal(0, await RunAsync(provider));
+        Assert.Equal(["expired"], await ReadAsync<AtriumIdempotencyRecord, string>(provider, null, static record => record.Id));
+
+        await ReleaseAsync(provider, permit!);
+        Assert.Equal(1, await RunAsync(provider));
+    }
+
+    [Fact]
+    public async Task ExpiredLeaseIsTakeable_AndALateReleaseFreesNothing()
+    {
+        // A holder that was killed mid-pass never releases, so the window closing is what unblocks the
+        // schedule. The dead holder's late release must not free the lease the live one is working under.
+        using var provider = Build();
+        var held = await AcquireAsync(provider, TimeSpan.FromMinutes(5));
+        Assert.NotNull(held);
+
+        _clock.Advance(TimeSpan.FromMinutes(6));
+        var taken = await AcquireAsync(provider, TimeSpan.FromMinutes(5));
+        Assert.NotNull(taken);
+        Assert.NotEqual(held!.Owner, taken!.Owner);
+
+        await ReleaseAsync(provider, held);
+        Assert.Null(await AcquireAsync(provider, TimeSpan.FromMinutes(5)));
+
+        await ReleaseAsync(provider, taken!);
+        Assert.NotNull(await AcquireAsync(provider, TimeSpan.FromMinutes(5)));
+    }
+
+    [Fact]
     public async Task AFailingParticipantIsLoggedAndTheOthersStillRun()
     {
         // Registered before the module graph, so it runs first: the point is that what follows it still runs.
@@ -268,6 +307,20 @@ public sealed class AtriumRetentionTests : IDisposable
             RevokedAt = revokedAt,
             ConcurrencyStamp = "concurrency",
         };
+
+    static async Task<AtriumRetentionPermit?> AcquireAsync(ServiceProvider provider, TimeSpan duration)
+    {
+        using var scope = provider.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<IAtriumRetentionGate>()
+            .TryAcquireAsync(AtriumRetentionRunner.LeaseName, duration, TestContext.Current.CancellationToken);
+    }
+
+    static async Task ReleaseAsync(ServiceProvider provider, AtriumRetentionPermit permit)
+    {
+        using var scope = provider.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<IAtriumRetentionGate>()
+            .ReleaseAsync(permit, TestContext.Current.CancellationToken);
+    }
 
     static async Task<int> RunAsync(ServiceProvider provider)
         => await provider.GetRequiredService<AtriumRetentionRunner>().RunAsync(TestContext.Current.CancellationToken);

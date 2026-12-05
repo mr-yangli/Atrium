@@ -41,7 +41,16 @@ public sealed class AtriumRetentionRunner(
     /// </summary>
     public int ParticipantCount => _participants.Count;
 
+    /// <summary>Lease this pass claims, so replicas of one deployment take turns instead of racing.</summary>
+    public const string LeaseName = "retention";
+
     /// <summary>Runs one cleanup pass and returns how many rows it removed.</summary>
+    /// <remarks>
+    /// Replicas wake together, so the pass first takes the lease: without it every instance scans and deletes
+    /// the same rows, and two overlapping key-set deletes are how a cleanup ends up deadlocking a server. A
+    /// host whose scheduler already guarantees one runner replaces <see cref="IAtriumRetentionGate"/> and the
+    /// pass runs unguarded.
+    /// </remarks>
     public async ValueTask<int> RunAsync(CancellationToken cancellationToken = default)
     {
         var registered = _participants;
@@ -50,6 +59,52 @@ public sealed class AtriumRetentionRunner(
             return 0;
         }
 
+        // The gate is held for the whole pass rather than borrowed per statement: a lease released while this
+        // instance is still deleting would let a second one start the same work.
+        using var gateScope = scopeFactory.CreateScope();
+        var gate = gateScope.ServiceProvider.GetService<IAtriumRetentionGate>();
+        if (gate is null)
+        {
+            return await RunPassAsync(registered, cancellationToken).ConfigureAwait(false);
+        }
+
+        var permit = await gate
+            .TryAcquireAsync(LeaseName, options.Value.Interval, cancellationToken)
+            .ConfigureAwait(false);
+        if (permit is null)
+        {
+            // Standing down is the intended behavior, not a failure worth an error on every interval.
+            logger.LogDebug(
+                "Another instance holds the {Lease} retention lease, so this pass is skipped.",
+                LeaseName);
+            return 0;
+        }
+
+        try
+        {
+            return await RunPassAsync(registered, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            try
+            {
+                await gate.ReleaseAsync(permit, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception releaseFailure)
+            {
+                // The lease expires on its own at the end of its window, so this is a wasted interval rather
+                // than a stuck schedule. It must not replace whatever the pass itself reported.
+                logger.LogWarning(
+                    releaseFailure,
+                    "The retention lease could not be released early. It expires at the end of its window.");
+            }
+        }
+    }
+
+    async ValueTask<int> RunPassAsync(
+        IReadOnlyCollection<IAtriumRetentionParticipant> registered,
+        CancellationToken cancellationToken)
+    {
         var settings = options.Value;
         var removed = 0;
         foreach (var target in await ResolveTargetsAsync(cancellationToken).ConfigureAwait(false))

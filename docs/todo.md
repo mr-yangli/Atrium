@@ -53,6 +53,7 @@
 - [x] HTTP 管线改为贡献者组合：`UseAtriumPipeline()` + `IAtriumPipelineContributor` + `AtriumPipelineOrder`，卫星包各自交付 middleware 位置，扫描缺席时记警告而非静默（见 §6.2.1）。
 - [x] 数据保留落地：`IAtriumRetentionParticipant` 约定注册、`AtriumRetentionRunner` 分批跨库一轮、`Atrium:Retention` 节律；幂等只删已完成、审计只删本应用、refresh token 过宽限期（见 §11.7）。
 - [x] QuickSql 可由配置注册（`Atrium:QuickSql` 的 DbKind/连接串/SchemaSync/CommandTimeoutSeconds），常规部署不再写数据访问代码（见 §5.4）。
+- [x] 保留清理加跨实例互斥：`IAtriumRetentionGate` + `AtriumRetentionLease`，一轮一个实例，租约到期自然放行、被顶替的持有者释放不掉活租约（见 §11.7）。
 - [ ] `Forwarded headers / request limits` 与相关性追踪还没有框架贡献者，反代部署需宿主自配（见 §6.2.1 的已知边界）。
 
 ## Phase 5 — 队列、后台作业、通知与存储
