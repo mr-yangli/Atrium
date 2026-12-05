@@ -21,12 +21,17 @@
     <RepositoryUrl>https://github.com/mr-yangli/Atrium.git</RepositoryUrl>
     <PackageProjectUrl>https://github.com/mr-yangli/Atrium</PackageProjectUrl>
     <PackageTags>atrium;modular-monolith;aspnetcore;multitenancy;authorization;audit;quicksql</PackageTags>
-    <!-- README 打进每颗包，nuget.org 的说明页直接读它；条件判断是为了让 tests 目录（同样继承本文件）
-         不必因为找不到册子而报错，那里 IsPackable=false。 -->
-    <PackageReadmeFile Condition="Exists('$(MSBuildThisFileDirectory)README.md')">README.md</PackageReadmeFile>
+    <!-- README 打进每颗包，nuget.org 的说明页直接读它。项目自己带 README 时用项目的那份（Mapperly 的册子讲的是
+         Mapperly 集成），否则退回仓库的那份；两份都落在 /README.md 会让 NuGet 以 NU5118 拒绝打包。tests 目录
+         同样继承本文件，那里 IsPackable=false，条件判断是为了不让它因为找不到册子而报错。 -->
+    <PackageReadmeFile Condition="Exists('$(MSBuildProjectDirectory)/README.md')">README.md</PackageReadmeFile>
+    <PackageReadmeFile Condition="!Exists('$(MSBuildProjectDirectory)/README.md') And Exists('$(MSBuildThisFileDirectory)README.md')">README.md</PackageReadmeFile>
   </PropertyGroup>
 
-  <ItemGroup Condition="Exists('$(MSBuildThisFileDirectory)README.md')">
+  <ItemGroup Condition="Exists('$(MSBuildProjectDirectory)/README.md')">
+    <None Include="$(MSBuildProjectDirectory)/README.md" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
+  <ItemGroup Condition="!Exists('$(MSBuildProjectDirectory)/README.md') And Exists('$(MSBuildThisFileDirectory)README.md')">
     <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="/" Visible="false" />
   </ItemGroup>
 </Project>

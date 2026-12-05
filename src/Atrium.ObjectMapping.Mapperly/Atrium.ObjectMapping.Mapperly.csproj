@@ -5,7 +5,8 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>
-    <None Include="README.md" Pack="true" PackagePath="\" />
+    <!-- The README is packed by Directory.Build.props, which prefers a project's own README over the
+         repository one; adding it here again collides at /README.md (NU5118). -->
     <ProjectReference Include="..\Atrium.ObjectMapping\Atrium.ObjectMapping.csproj" />
     <ProjectReference Include="..\Atrium.Generators\Atrium.Generators.csproj" ReferenceOutputAssembly="false">
       <PrivateAssets>all</PrivateAssets>
