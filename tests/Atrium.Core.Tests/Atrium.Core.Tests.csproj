@@ -44,6 +44,11 @@
     <ProjectReference Include="..\..\src\Atrium.Authentication.Jwt\Atrium.Authentication.Jwt.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- One embedded SQL history, so the migration runner is tested against the real packaging path. -->
+    <EmbeddedResource Include="Migrations\**\*.sql" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Tenant isolation has to be proven against a live database, not a mock of the ORM. -->
     <PackageReference Include="QuickSql.Providers.Sqlite" Version="11.0.0" />
     <PackageReference Include="QuickId" Version="11.0.0" />

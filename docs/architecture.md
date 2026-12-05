@@ -464,7 +464,15 @@ if (args.Contains("migrate"))
 
 一个 scope 只允许一个工作单元是刻意的（见 `AtriumQuickSqlUnitOfWorkManager`）：QuickSql 的会话事务在 ORM 实例上钉位，环境槽位是 AsyncLocal，只有把 Begin 放到独立执行流才不会污染调用帧；跨库并行迁移请各库用自己的 scope 与执行流。版本存储 `AtriumQuickSqlDataSeedVersionStore` 由 §3.4 的约定注册（`IDataSeedVersionStore` 名字不匹配，用 `[AtriumRegisterServices(Services = …)]` 声明），模块里不再手写 `AddScoped`。
 
-SQL 文件级的版本化 migration（脚本资源、校验和、按目标库执行）仍未实现：当前只记录"贡献者名 + 版本"，删列/改主键这类破坏性变更还得靠上面那条审查 DDL 的流程，不要误认为已经具备。
+**SQL 文件级版本化 migration（已实现）**。`IAtriumSqlMigrationContributor` 声明一个模块自己的有序脚本历史，`AddAtriumSqlMigrations<TModule>()` 从程序集的嵌入资源读（命名约定 `{RootNamespace}.Migrations.{Version}__{name}.sql`，从磁盘读对单文件发布没有意义），也可以直接登记代码构造的历史。`AtriumSqlMigrationRunner` 在 `AtriumDbMigrator` 里排在 schema 之后、种子之前，**每个目标库各跑一遍**（运行行就落在它描述的库里，租户自带库时不会由宿主库的成功掩盖）。
+
+- **版本排序按段做数值比较**：`2` 在 `10` 前。纯字符串排序会把 `10` 排到 `2` 前面，等于按作者没想的顺序改库。
+- **脚本与其运行行同事务提交**，中断后从第一条未提交的脚本继续，已应用的不会重跑。事务性 DDL 的支持面按库不同：PostgreSQL / SQL Server / SQLite / 虚谷 / OceanBase(Oracle 模式) 失败即回滚，**MySQL 的 DDL 隐式提交**——那条脚本失败时可能已部分生效，所以脚本要写成可重复执行，而校验和保证这种偏差看得见而不是被掩盖。
+- **校验和不符直接拒**（`AtriumSqlMigrationException`，消息带 contributor、version 与两个 checksum）：改一段已经跑过的历史脚本是部署事故，不是迁移。哈希按换行归一化算，跨平台 checkout 不算改动。
+- 同一 contributor 内重复版本号、库里同一版本有多条运行行，同样是拒；不同模块各自有 `0007` 是正常，所以运行行的主键是 contributor+version 的哈希。
+- 失败信息分两层：runner 说清哪条脚本失败（带原始错误），migrator 补上停在哪个租户库。`AtriumSqlMigrationException` 这类"必须修历史"的错误原样上抛，不再套一层。
+
+8 个用例覆盖：顺序（1,2,10）、重跑不再应用、改脚本被拒、失败脚本不留半份（表与运行行一起回滚，去掉该条后重跑从它继续）、重复版本被拒、嵌入资源按约定读取、CRLF 不影响校验和。
 
 #### 模块种子数据初始化
 

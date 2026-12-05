@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using Atrium.Data;
 using Atrium.MultiTenancy;
@@ -40,9 +41,16 @@ public static class AtriumDbMigrator
             schemaSynced = true;
         }
 
+        // Scripts first, seeds second: a seed that writes into a column some script still has to add fails
+        // for a reason that reads like a data bug. Both steps iterate the same targets, because a tenant on
+        // its own database has its own history — a run row lives in the database it describes.
+        var sqlMigrations = settings.RunSqlMigrations
+            ? await RunSqlMigrationsAsync(services, settings, cancellationToken).ConfigureAwait(false)
+            : [];
+
         if (!settings.SeedData)
         {
-            return new AtriumMigrationReport(schemaSynced, [], 0);
+            return new AtriumMigrationReport(schemaSynced, sqlMigrations, [], 0);
         }
 
         var executed = new List<string>();
@@ -103,7 +111,59 @@ public static class AtriumDbMigrator
             }
         }
 
-        return new AtriumMigrationReport(schemaSynced, executed, skipped);
+        return new AtriumMigrationReport(schemaSynced, sqlMigrations, executed, skipped);
+    }
+
+    static async ValueTask<IReadOnlyList<string>> RunSqlMigrationsAsync(
+        IServiceProvider services,
+        AtriumMigrationOptions settings,
+        CancellationToken cancellationToken)
+    {
+        using var probe = services.CreateScope();
+        var contributors = probe.ServiceProvider.GetServices<IAtriumSqlMigrationContributor>().ToArray();
+        if (contributors.Length == 0)
+        {
+            // No module declared a script history, which is the common case and worth distinguishing from an
+            // empty history: the log line below only appears when there is one to consider.
+            return [];
+        }
+
+        List<string> applied = [];
+        foreach (var target in await ResolveTargetsAsync(services, settings, cancellationToken).ConfigureAwait(false))
+        {
+            using var scope = services.CreateScope();
+            var provider = scope.ServiceProvider;
+
+            // Same rule as seeding: routing chooses the connection while the scope builds, so the tenant is
+            // applied before anything resolves the ORM.
+            using var principal = provider.GetService<IAtriumExecutionContext>()
+                ?.Set(AtriumExecutionPrincipal.System(settings.SystemPrincipalName));
+            using var tenant = provider.GetService<ICurrentTenant>()?.Change(target);
+
+            try
+            {
+                applied.AddRange(await provider.GetRequiredService<AtriumSqlMigrationRunner>()
+                    .RunAsync(contributors, cancellationToken)
+                    .ConfigureAwait(false));
+            }
+            catch (AtriumSqlMigrationException)
+            {
+                // Already actionable: it names the contributor, the version, and both checksums. Wrapping it
+                // would bury that in an inner exception, which is the part an operator needs.
+                throw;
+            }
+            catch (Exception exception)
+            {
+                throw new InvalidOperationException(
+                    $"SQL migrations failed for tenant "
+                    + $"{target?.Id.ToString(CultureInfo.InvariantCulture) ?? "host"}. "
+                    + "Already-applied scripts are recorded and will not run again; re-running resumes at the first "
+                    + "script that did not commit.",
+                    exception);
+            }
+        }
+
+        return applied;
     }
 
     /// <summary>

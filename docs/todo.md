@@ -41,7 +41,8 @@
 - [x] 实现 QuickSql ORM / 模块数据库上下文（`AtriumDbContext`）注册。
 - [x] 仓储与各类扩展点改为约定扫描自动注册（见 §3.4）：`AddAtriumApplication` 在模块配置阶段之后扫描根模块程序集的引用闭包，按三条规则登记（集合契约 `[AtriumCollectionContract]`、`I`+实现名的单服务匹配、`AtriumDbContext` 派生自注册），先启动的显式注册优先、歧义在组合期抛、结果作为 `AtriumConventionReport` 供启动诊断。已摘掉 Identity/Authorization/Jwt/AuditLogging/Idempotency.QuickSql/AspNetCore 的 20 条手写注册；顺序敏感的贡献者用 `[AtriumRegisterServices(Order = n)]` 表达。AOT profile 的等价源生成清单仍待实现（见 §12.2）。
 - [x] 实现模块迁移贡献（schema contributor）与种子数据初始化（baseline / versioned）。
-- [x] 提供可重跑的 DbMigrator 入口与迁移记录恢复策略：`AtriumDbMigrator.RunAsync` = 一次 schema sync + 每贡献者一个 scope/工作单元，版本行与种子同事务，中断后从失败的那个继续（4 个用例）。SQL 文件级版本化 migration 与校验和仍待补，见 §5.4。
+- [x] 提供可重跑的 DbMigrator 入口与迁移记录恢复策略：`AtriumDbMigrator.RunAsync` = 一次 schema sync + 每贡献者一个 scope/工作单元，版本行与种子同事务，中断后从失败的那个继续（4 个用例）。
+- [x] SQL 文件级版本化 migration 与校验和落地：`IAtriumSqlMigrationContributor` + 嵌入资源约定（`AddAtriumSqlMigrations<TModule>()`），按目标库各跑一遍、脚本与运行行同事务、版本按段数值排序、改历史脚本直接拒（8 个用例，见 §5.4）。
 - [x] 实现 UoW 的事务、提交、回滚及多上下文边界。
 - [x] 将幂等记录持久化接入 QuickSql/UoW，验证业务写入与幂等完成记录同事务提交。
 - [x] 实现领域事件调度及提交前/提交后处理语义（UoW pre/post-commit 挂点 + `Atrium.EventBus.Local`，participant 仅在确有提交前回调时二次保存）。

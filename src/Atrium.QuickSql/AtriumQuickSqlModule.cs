@@ -100,6 +100,10 @@ public sealed class AtriumQuickSqlModule : AtriumModule
                 },
                 "AtriumRetentionOptions requires an interval of at least one minute, a batch of 1 to 1000 rows, at least one batch per pass, and no negative duration.")
             .ValidateOnStart();
+        context.Services.TryAddScoped(static provider => new AtriumSqlMigrationRunner(
+            provider.GetRequiredService<QuickSqlOrm>(),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetService<ILogger<AtriumSqlMigrationRunner>>()));
         context.Services.TryAddSingleton<AtriumRetentionRunner>();
         context.Services.AddHostedService<AtriumRetentionService>();
 
