@@ -30,7 +30,7 @@
 | ORM | QuickSql；实体 ID 使用 QuickId |
 | 后台作业 | QuickJob 用于 cron、interval、scheduled、on-demand 作业 |
 | 缓存/协调 | `Atrium.Caching` 只出契约、不注册任何实现；provider 由运行项目决定（默认集成 `Atrium.Caching.QuickRedis`）。缺 provider 且图中有消费者时启动期抛错，绝不静默退化为节点本地缓存。缓存不作为持久化队列或 SQL 事务替代品 |
-| 依赖注入注册 | 符合命名/接口约定的实现（仓储、领域事件 handler、各类 contributor、模块类）在**启动期按约定扫描自动注册**，扫描根由宿主给出；AOT profile 走源生成清单，两条路径产出等价描述符 |
+| 依赖注入注册 | 符合命名/接口约定的实现（仓储、领域事件 handler、各类 contributor、模块类）在**启动期按约定扫描自动注册**，扫描根由宿主给出；AOT/裁剪是**预留 profile**，当前不要求也不宣称支持（§12.2） |
 | 认证 | 自定义用户/角色/权限模型 + JWT Bearer；不依赖 Identity |
 | 租户 | 混合策略：共享数据库与每租户独立数据库按租户配置 |
 | 消息队列 | 本地有界内存队列 + RabbitMQ 持久化生产实现 |
@@ -99,7 +99,7 @@ RabbitMQ、身份模块、对象存储 provider、框架本身都应作为**新�
 
 ### 3.2 模块生命周期
 
-每个模块声明唯一标识、版本、依赖、配置选项和注册入口。Host 收集模块后按依赖图拓扑排序，并用稳定顺序处理同层模块。模块清单与符合约定的服务实现由框架在启动期按约定注册（见 §3.4），不在宿主里手写一串 `AddScoped`；AOT profile 下同一批描述符由源生成器产出。
+每个模块声明唯一标识、版本、依赖、配置选项和注册入口。Host 收集模块后按依赖图拓扑排序，并用稳定顺序处理同层模块。模块清单与符合约定的服务实现由框架在启动期按约定注册（见 §3.4），不在宿主里手写一串 `AddScoped`。反射式约定扫描是**目前唯一的注册路径**；AOT 档位将来若启用，同一批描述符改由源生成器产出（预留，见 §12.2）。
 
 生命周期参考 ABP 的模块配置/应用初始化阶段，并针对本框架收敛为：
 
@@ -141,8 +141,7 @@ RabbitMQ、身份模块、对象存储 provider、框架本身都应作为**新�
 4. 生命周期由约定默认（仓储/上下文 Scoped，无状态 provider Singleton），需要例外用显式特性标注（如
    `[AtriumExposeServices]` / `[AtriumUnitOfWorkLifetime]`）而不是退回手写。
 5. 显式注册永远优先：宿主自己 `AddScoped` 过的服务，扫描不再覆盖——自动注册是默认值，不是强制。
-6. **AOT/裁剪 profile 不用反射扫描**：由 `Atrium.Generators` 在编译期产出等价的显式服务描述符，两条路径必须给出同一份注册结果，
-   否则 AOT 冒烟测试直接红（见 §12.2）。
+6. **AOT/裁剪是预留项，不在当前路线**（2026-12-06 决定）：今天只有规则 1–5 的反射扫描这一条路径，任何文档、包元数据与测试都不得宣称 AOT/裁剪支持。将来启用时必须**成套**落地，缺任何一件都不算接通：`Atrium.Generators` 产出的显式描述符清单、跨程序集的清单聚合入口、QuickSql 侧唯一的聚合 `GeneratedEntityLookup`（§5.4）、linker analyzer + `dotnet publish` + 真实执行冒烟测试，且清单注册与扫描注册必须给出同一份描述符集合（用同一批用例对拍），否则 AOT 冒烟直接红（见 §12.2）。
 
 落地形状（2026-12-04）：`Atrium.Conventions.AtriumConventionScanner.Register(services, rootAssembly, discovery)`
 由 `AddAtriumApplication<TModule>(configureDiscovery)` 在三个阶段配置**之后**调用，因此模块与宿主的手写注册天然优先。
@@ -392,7 +391,7 @@ public sealed class OrdersQuickSqlModule : AtriumModule
 }
 ```
 
-上面 `IQuickSqlSchemaContributor` / `IDataSeedContributor` 是框架拟定的模块契约名。注册走 §3.4 的约定扫描：启动期一次完成，验证重复/缺失实现并输出登记清单；AOT profile 下由源生成器产出同一批显式服务描述符，两条路径的结果必须一致。
+上面 `IQuickSqlSchemaContributor` / `IDataSeedContributor` 是框架拟定的模块契约名。注册走 §3.4 的约定扫描：启动期一次完成，验证重复/缺失实现并输出登记清单；AOT 档位为预留（§12.2），启用时由源生成器产出同一批显式服务描述符，两条路径结果必须一致。
 `IQuickSqlSchemaContributor` 属于 QuickSql 集成边界；`IDataSeedContributor` 属于 provider-neutral Data 契约。业务 `.QuickSql` 模块只引用自己需要的这两项能力。
 
 仓储边界示例：
@@ -1005,12 +1004,16 @@ URL 的查询串在写库前逐值过脱敏器（`?refreshToken=…` 变 `?refre
 
 ### 12.2 源生成器与 AOT 边界
 
+**当前状态（2026-12-06 决定）：AOT/裁剪是预留 profile，不是 v1 要求，也不是支持承诺。**运行时只有 JIT 基线这一条受支持路径；约定扫描（§3.4）是唯一的注册方式，源生成清单没有实现，也**不允许**在 README、包描述、XML 文档或发布说明里被写成已具备的能力。预留的意义在于已经定好接口形状与验收条件，启用时不必重新设计：清单由 `Atrium.Generators` 按程序集产出、宿主编译期聚合、与扫描路径用同一批用例对拍、QuickSql 走唯一聚合 lookup（§5.4）。
+
+下面各条是**启用后**才生效的约束，保留在此作为预留口径：
+
 建议生成器承担应用服务 endpoint、权限定义、模块静态清单和需要时的序列化 metadata，并在编译期给出诊断。运行时代码使用生成的强类型委托/注册表，不要求动态代码生成。
 
 QuickSql 已有实体源生成器与 AOT-safe 注册入口，但其文档给出的 G1-only 模式有适用限制（例如 Fluent 配置、动态驱动发现、部分投影/导航功能并不全在同一 AOT profile）。因此：
 
 - 普通 .NET 11 JIT 部署为第一支持基线。
-- AOT/trimming 是单独声明的兼容 profile；每个 provider/模块都需通过 linker analyzer、发布和真实执行冒烟测试。**约定扫描注册属于 JIT 基线 profile**：裁剪会剥掉只被反射引用的类型，因此 AOT 下必须改用源生成清单注册的同一批服务，不能把扫描路径宣称为 AOT 支持。
+- AOT/trimming 一旦启用即按 provider/模块逐个声明，每个都需通过 linker analyzer、发布和真实执行冒烟测试。**约定扫描注册属于 JIT 基线 profile**：裁剪会剥掉只被反射引用的类型，因此 AOT 下必须改用源生成清单注册的同一批服务，不能把扫描路径宣称为 AOT 支持。
 - 生成器自身可因 Roslyn 宿主限制采用独立目标框架；不能把 analyzer 的 TFM 与应用运行时 TFM 混为一谈。
 - `runtime-async=on` 是框架默认编译特性；其他运行时/预览 feature flags 不自动启用，需先完成兼容性验证、相关测试，并在性能相关场景证明收益。
 
@@ -1075,7 +1078,7 @@ public interface IBlobAppService : IApplicationService
 
 ## 14. 分阶段实现与验证建议
 
-除 Phase 1、HTTP 基础行为、首版动态 API endpoint 生成与请求验证、递归 DataAnnotations 验证和 Mapperly 映射生成集成已落地部分外，以下列出后续实现顺序。`Atrium.Core` 提供 `[DependsOn]`、模块依赖图校验、按依赖顺序执行服务配置阶段、`AddAtriumApplication<T>()` 注册入口、Host 托管的异步初始化/逆序关闭、`AddAtriumOptions<TOptions>()` 启动校验，以及 `AtriumError` / `AtriumResult<T>`。`Atrium.Validation` 提供 DataAnnotations 和自定义验证器执行服务。`Atrium.ObjectMapping` 提供显式强类型映射契约和 DI 注册，`Atrium.ObjectMapping.Mapperly` 提供 Mapperly 源生成器集成。`Atrium.AspNetCore` 提供统一 envelope、应用结果映射、全局异常处理和首版动态 API 源生成。实现与测试位于 `src/` 和 `tests/Atrium.Core.Tests`。模块依赖图用显式 `[DependsOn]` 声明（不靠扫描猜模块）；模块之外的服务注册由 `AtriumConventionScanner` 在组合期扫描引用闭包完成（规则见 §3.4），JIT 路径已实现，AOT 的等价源生成清单仍待实现。
+除 Phase 1、HTTP 基础行为、首版动态 API endpoint 生成与请求验证、递归 DataAnnotations 验证和 Mapperly 映射生成集成已落地部分外，以下列出后续实现顺序。`Atrium.Core` 提供 `[DependsOn]`、模块依赖图校验、按依赖顺序执行服务配置阶段、`AddAtriumApplication<T>()` 注册入口、Host 托管的异步初始化/逆序关闭、`AddAtriumOptions<TOptions>()` 启动校验，以及 `AtriumError` / `AtriumResult<T>`。`Atrium.Validation` 提供 DataAnnotations 和自定义验证器执行服务。`Atrium.ObjectMapping` 提供显式强类型映射契约和 DI 注册，`Atrium.ObjectMapping.Mapperly` 提供 Mapperly 源生成器集成。`Atrium.AspNetCore` 提供统一 envelope、应用结果映射、全局异常处理和首版动态 API 源生成。实现与测试位于 `src/` 和 `tests/Atrium.Core.Tests`。模块依赖图用显式 `[DependsOn]` 声明（不靠扫描猜模块）；模块之外的服务注册由 `AtriumConventionScanner` 在组合期扫描引用闭包完成（规则见 §3.4），JIT 路径已实现；AOT 的等价源生成清单属预留项，不在当前路线（§12.2）。
 
 按功能跟踪的可勾选实现进度见 [todo.md](./todo.md)；本节保留目标阶段和架构验证建议。
 
@@ -1132,4 +1135,4 @@ public interface IBlobAppService : IApplicationService
 - 阿里云短信 SDK 版本、模板/签名审批流程、国家/地区策略与发送配额。
 - 对象映射生成器支持的映射语法范围、是否提供可选第三方验证器适配器。
 - 默认响应 envelope 的错误码目录、分页/批量 API 约定，以及首个公开 API 采用的版本来源和弃用策略。
-- 性能目标的数字门槛、压测硬件、Native AOT 是否作为 v1 支持承诺。
+- 性能目标的数字门槛与压测硬件。Native AOT **已定**：v1 不承诺，仅预留（§12.2）。
