@@ -19,7 +19,12 @@ public sealed class AtriumConventionReport
     /// <summary>Assemblies the scan actually read.</summary>
     public IReadOnlyList<string> ScannedAssemblies { get; internal set; } = [];
 
-    internal void Add(AtriumConventionRegistration registration) => _registrations.Add(registration);
+    /// <summary>
+    /// Records one registration. Public because an <see cref="IAtriumConventionExtension"/> derives further
+    /// registrations from the scan result and those belong in the same list: the report is meant to be the whole
+    /// picture of what composition produced, not only what the three rules matched.
+    /// </summary>
+    public void Add(AtriumConventionRegistration registration) => _registrations.Add(registration);
 }
 
 /// <summary>One convention-derived registration.</summary>

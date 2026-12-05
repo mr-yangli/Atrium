@@ -109,6 +109,21 @@ public static class AtriumConventionScanner
             }
         }
 
+        // Extensions run last and may add registrations of their own — a persistence package publishing default
+        // repositories for the sessions this scan found cannot decide earlier, because it needs the scan result.
+        // They are constructed here rather than resolved: the collection is still a list of descriptors, and an
+        // extension that needed a service would fail in a way that reads like a container bug.
+        foreach (var extension in candidates
+                     .Where(static candidate => candidate.Contract == typeof(IAtriumConventionExtension))
+                     .Select(static candidate => candidate.Implementation)
+                     .Distinct())
+        {
+            ((IAtriumConventionExtension)(Activator.CreateInstance(extension)
+                ?? throw new AtriumModuleException(
+                    $"{extension.FullName} needs a public parameterless constructor to extend the convention scan.")))
+                .AfterScan(services, report);
+        }
+
         return report;
     }
 

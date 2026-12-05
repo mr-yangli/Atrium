@@ -154,7 +154,9 @@ RabbitMQ、身份模块、对象存储 provider、框架本身都应作为**新�
 在组合期抛 `AtriumModuleException`；登记结果存成 `AtriumConventionReport` 单例供启动诊断，重复扫描不叠加。
 **有意保留手写**的两类：需要"同一实例服务多个契约"的门面（如 `AtriumAuditLogWriter` 同时充当
 `IAtriumAuditLogWriter`/`IAtriumEntityChangeSink`，约定会给每个描述符各建一个实例），以及名字不匹配的默认实现
-（`EmptyPermissionGrantStore` → `IPermissionGrantStore`）。泛型默认仓储在框架出现 `IRepository<T>` 时再接入。
+（`EmptyPermissionGrantStore` → `IPermissionGrantStore`）。
+
+**扫描后的扩展点 `IAtriumConventionExtension`**：有些注册只能从扫描结果推导——持久化包要等知道「哪些会话声明了哪些实体」才能发默认仓储。中立层因此不猜类型名：扫描在登记完成后调用已发现的扩展，扩展直接往同一个 `IServiceCollection` 里加描述符，并把新增条目写进同一份 `AtriumConventionReport`（报告要的是组合期最终结果，不只是三条规则的命中）。扩展由扫描直接实例化（需要无参构造），因为此时容器还没建起来。
 
 ## 4. 建议的解决方案与模块边界
 
@@ -480,6 +482,17 @@ if (args.Contains("migrate"))
 `DbMigrator` 在数据库结构可用后创建 scope，设置明确的系统执行主体和 tenant context，再按模块依赖顺序运行 contributors。种子写入必须幂等（以稳定业务键判断，不靠每次启动盲目 INSERT），默认值不得覆盖管理员已修改的数据；不同租户的种子显式使用目标 tenant scope。大规模初始化采用可观测的批处理与断点，而非一个无界事务。
 
 种子分为“可安全重复执行的基线数据”和“只执行一次的版本化数据修复”。后者记录模块/种子版本和执行结果；失败应使迁移任务失败并可重试，不在 Web Host 每次启动时静默吞掉。密钥、初始管理员密码和环境专属凭证通过安全部署流程注入，不硬编码在种子代码中。
+
+**默认仓储（参考 ABP，已实现）**。`IRepository<TEntity, TKey>` = `IReadOnlyRepository<,>` + `IBasicRepository<,>`；`AtriumRepositoryConventionExtension` 在扫描后遍历每个会话的 `DbSet<T>` 属性，为实现了 `IEntity<TKey>` 的实体发布 `IRepository`/`IReadOnlyRepository`/`IBasicRepository` 三个契约（Scoped，指向 `AtriumRepository<TDbContext, TEntity, TKey>`），TryAdd 语义——宿主或模块写过一行就以那行为准（用例 `ExplicitRegistrationWinsOverTheConvention`）。应用服务只注入契约，不再自己摸会话，这就是 ABP 的 AddDefaultRepositories 口径。
+
+四处刻意偏离 ABP，都因为 QuickSql 不是 EF Core：
+
+- **排序传字符串**（`"Title desc, Id asc"`），不接 `Func<IQueryable<T>, IOrderedQueryable<T>>`：QuickSql 的查询是表达式链，没有 `IQueryable` 实现可交给调用方。需要更强表达力时用 `Query()` 拿 `IQuery<TEntity>` 自己串——这颗口就是 ABP 的 `GetQueryable()/WithDetails()` 的对应物。
+- **没有 `includeDetails`**：导航包含是每查询的知诀，仓储层无法泛化决定；要显式加载就在 `Query()` 上 `Load(...)`。
+- **没有 `IRepository<TEntity>`（object 键）**：装箱键会让 `long` 与 `int` 的相等判断静默失效，也让 ORM 参数类型与列类型不再一致。键类型从 `IEntity<TKey>` 上来，声明不了键的实体就不发仓储（用例断言 `RepoLoose` 不在登记报告里）。
+- **硬删不开放**：QuickSql 的删除链不暴露「只跳过软删过滤器」的口子（`IDelete<T>` 只有 `Where/SplitTable`），置标志是它的改写语义；真要清行是 §11.7 保留清理在跨租户会话里做的事，不在仓储上开一个实现不了的成员。
+
+语义与框架既有规矩咬合的地方（各有用例）：读写一律走会话的跟踪集，所以强制租户过滤、软删改写、审计戳、乐观并发、实体变更行全部继续生效；`autoSave: false` 且开着工作单元时写入挂在单元上（仓储会把自己所属的会话 `Enlist` 进去，否则挂起的改动会在提交时被丢掉——这条是测试逼出来的），没有工作单元则立即保存；`GetAsync` 找不到抛 `AtriumEntityNotFoundException`（消息只说实体与键，不说租户或软删，避免把边界信息泄露给请求方），`FindAsync` 返回 null；`UpdateAsync` 先取 `Entry` 让未跟踪实例当场被库拒绝，而不是写空一份或复制一行。仓储类不封 `sealed`，聚合需要额外方法时按 ABP 的习惯继承默认实现。
 
 **ORM 可由配置注册**：`Atrium:QuickSql` 里给出 `DbKind` 与 `ConnectionString`（或 `ConnectionStringName` 指向 `ConnectionStrings:`），`AtriumQuickSqlModule` 就完成注册，常规部署不再写任何数据访问代码；`SchemaSync` / `ForceSchemaSync` / `CommandTimeoutSeconds` 同样可配。命名了 `DbKind` 却没给连接串时在组合期报错，而不是让几层之外的 QuickSql 抛“连接串为空”。宿主自己调用 `AddAtriumQuickSqlOrm(...)` 时以宿主为准——模块只在尚无人注册 `QuickSqlOrm` 时才补。仍留在代码里的是只有代码能产出的东西：`IAtriumEntityTypeCreatedHandler`、软删除谓词、每实体的 `ConfigureContract`。
 

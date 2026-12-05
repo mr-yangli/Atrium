@@ -101,6 +101,8 @@ app.Run();
 - 模块只替换自己登记过的占位实现（`TryAddFrameworkDefault`/`ReplaceFrameworkDefault`）：宿主显式注册的 `ICurrentUser`、`IPermissionGrantStore`、`ITenantMemberValidator` 不会被框架盖掉（§3.4）。
 - 生成的端点默认进工作单元；隔离级别默认 `Unspecified`，因为命名级别是要求而不是提示——存储不支持时直接拒绝开事务（§9.3）。
 - 数据保留：清理默认开启，但只删确定是垃圾的两类；审计日志除非显式设 `AuditLogRetention` 否则一条不删。多副本靠 `AtriumRetentionLease` 租约轮流跑，不是每副本各扫一遍（§11.7）。
+- 默认仓储按 ABP 口径自动发布（注入 `IRepository<TEntity, TKey>` 即可用），但形状属于 QuickSql：排序传字符串、没有 `includeDetails`、没有 object 键别名、不提供硬删（§5.4）。
+- 审计日志的删除只发生在本应用设了保留期的那些行上；`IAtriumAuditLogWriter` 之外没有第二套写入口（§11.1.1）。
 - 跨租户数据访问只有 `IAtriumCrossTenantScope.RunAsync` 会挂起租户过滤与写闸，它会写一条 warning 级日志；`RunForTenantAsync` 保持隔离。
 - MySQL 等默认排序规则大小写不敏感，设置名与种子名靠声明期的不区分大小写查重兜底，而不是依赖库的排序规则。
 
