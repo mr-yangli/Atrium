@@ -18,6 +18,7 @@ public sealed class AtriumApplicationEndpointGenerator : IIncrementalGenerator
     private const string PayloadProtectionMetadataName = "Atrium.AspNetCore.HttpApi.AtriumPayloadProtectionAttribute";
     private const string RateLimitMetadataName = "Atrium.AspNetCore.HttpApi.AtriumRateLimitAttribute";
     private const string IdempotentMetadataName = "Atrium.AspNetCore.HttpApi.AtriumIdempotentAttribute";
+    private const string UnitOfWorkMetadataName = "Atrium.AspNetCore.HttpApi.AtriumUnitOfWorkAttribute";
     private const string FromRouteMetadataName = "Microsoft.AspNetCore.Mvc.FromRouteAttribute";
     private const string FromQueryMetadataName = "Microsoft.AspNetCore.Mvc.FromQueryAttribute";
     private const string FromBodyMetadataName = "Microsoft.AspNetCore.Mvc.FromBodyAttribute";
@@ -63,6 +64,14 @@ public sealed class AtriumApplicationEndpointGenerator : IIncrementalGenerator
         "ATRIUMAPI005",
         "Rate limit policy name is invalid",
         "Application service endpoint '{0}' must specify a non-empty rate-limit policy name",
+        "Atrium.HttpApi",
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor InvalidUnitOfWork = new(
+        "ATRIUMAPI006",
+        "Unit of work declaration cannot be generated",
+        "Application service method '{0}' sets the unit of work option '{1}' with an argument of unsupported kind '{2}'",
         "Atrium.HttpApi",
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -327,7 +336,7 @@ public sealed class AtriumApplicationEndpointGenerator : IIncrementalGenerator
         for (var index = 0; index < orderedEndpoints.Length; index++)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
-            AppendEndpoint(source, orderedEndpoints[index], index, endpointRouteBuilderName, occupiedIdentifiers);
+            AppendEndpoint(context, source, orderedEndpoints[index], index, endpointRouteBuilderName, occupiedIdentifiers);
         }
 
         source.Append("        return ")
@@ -610,6 +619,7 @@ public sealed class AtriumApplicationEndpointGenerator : IIncrementalGenerator
     }
 
     private static void AppendEndpoint(
+        SourceProductionContext context,
         StringBuilder source,
         EndpointModel endpoint,
         int index,
@@ -722,6 +732,21 @@ public sealed class AtriumApplicationEndpointGenerator : IIncrementalGenerator
             .Append(SymbolDisplay.FormatLiteral(endpoint.HttpMethod + " " + endpoint.RouteTemplate, quote: true))
             .AppendLine(");");
 
+        // Every generated endpoint runs inside a unit of work by convention, and names the service method
+        // behind it. Both are declared here rather than configured by the host, because only the generator
+        // knows which service and method a route leads to.
+        source.Append("        ")
+            .Append(localName)
+            .AppendLine(".AddEndpointFilter<global::Atrium.AspNetCore.HttpApi.AtriumUnitOfWorkEndpointFilter>();")
+            .Append("        ")
+            .Append(localName)
+            .Append(".WithMetadata(new global::Atrium.AspNetCore.HttpApi.AtriumApplicationServiceMetadata(typeof(")
+            .Append(endpoint.ServiceType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
+            .Append("), ")
+            .Append(SymbolDisplay.FormatLiteral(endpoint.Method.Name, quote: true))
+            .AppendLine("));");
+        AppendUnitOfWorkMetadata(context, source, endpoint, localName);
+
         var rateLimitAttribute = GetAttributes(endpoint.Method, RateLimitMetadataName).FirstOrDefault();
         if (rateLimitAttribute?.ConstructorArguments.ElementAtOrDefault(0).Value is string rateLimitPolicy)
         {
@@ -771,6 +796,88 @@ public sealed class AtriumApplicationEndpointGenerator : IIncrementalGenerator
             source.Append("        ")
                 .Append(localName)
                 .AppendLine(".WithMetadata(new global::Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute());");
+        }
+    }
+
+    /// <summary>
+    /// Emits the unit of work override for an endpoint, taken from the method or, failing that, from the
+    /// service interface it belongs to.
+    /// </summary>
+    private static void AppendUnitOfWorkMetadata(
+        SourceProductionContext context,
+        StringBuilder source,
+        EndpointModel endpoint,
+        string localName)
+    {
+        var attribute = GetAttributes(endpoint.Method, UnitOfWorkMetadataName).FirstOrDefault();
+
+        // The service interface is the fallback whether or not it declares the method itself: an override on
+        // an inherited method wins, and otherwise the interface's own choice applies.
+        attribute ??= GetAttributes(endpoint.ServiceType, UnitOfWorkMetadataName).FirstOrDefault();
+
+        if (attribute is null)
+        {
+            // Without the attribute the endpoint follows the convention; the filter reads that from options.
+            return;
+        }
+
+        var properties = new List<string>();
+        foreach (var argument in attribute.NamedArguments)
+        {
+            if (!TryFormatNamedArgument(argument.Value, out var literal))
+            {
+                // An argument that cannot be written out is a refused declaration, not a skipped one: leaving
+                // it out would run the endpoint with a boundary nobody asked for, which is exactly the kind of
+                // silently ignored option this framework forbids.
+                context.ReportDiagnostic(Diagnostic.Create(
+                    InvalidUnitOfWork,
+                    endpoint.Location,
+                    endpoint.Method.Name,
+                    argument.Key,
+                    argument.Value.Kind));
+                continue;
+            }
+
+            properties.Add(argument.Key + " = " + literal);
+        }
+
+        // Emitted even with no properties set: the bare attribute is an explicit request for a unit of work,
+        // which is how an endpoint opts in once the convention is switched off.
+        source.Append("        ")
+            .Append(localName)
+            .Append(".WithMetadata(new global::Atrium.AspNetCore.HttpApi.AtriumUnitOfWorkAttribute { ")
+            .Append(string.Join(", ", properties))
+            .AppendLine(" });");
+    }
+
+    /// <summary>Formats an attribute's named argument as C#, resolving an enum back to its member name.</summary>
+    private static bool TryFormatNamedArgument(TypedConstant constant, out string literal)
+    {
+        switch (constant.Kind)
+        {
+            case TypedConstantKind.Primitive:
+                literal = constant.Value switch
+                {
+                    bool boolean => boolean ? "true" : "false",
+                    string text => SymbolDisplay.FormatLiteral(text, quote: true),
+                    null => "null",
+                    _ => Convert.ToString(constant.Value, CultureInfo.InvariantCulture)!,
+                };
+                return true;
+
+            case TypedConstantKind.Enum when constant.Type is INamedTypeSymbol enumType:
+                // The compiler hands over the underlying value; the qualified member name is what compiles in
+                // generated code and stays reviewable in the emitted file.
+                var member = enumType.GetMembers().OfType<IFieldSymbol>().FirstOrDefault(field =>
+                    field is { IsStatic: true, HasConstantValue: true } && Equals(field.ConstantValue, constant.Value));
+                literal = member is null
+                    ? string.Empty
+                    : enumType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + "." + member.Name;
+                return member is not null;
+
+            default:
+                literal = string.Empty;
+                return false;
         }
     }
 

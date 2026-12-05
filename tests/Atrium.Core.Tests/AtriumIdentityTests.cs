@@ -507,15 +507,35 @@ public sealed class AtriumIdentityTests : IDisposable
         Assert.True((await users.SetEnabledAsync(user.Id, isEnabled: false)).IsSuccess);
         Assert.Equal([subject], recorder.Users);
 
-        // Deleting a role revokes whatever its members had, so every remaining member is dropped by name and
-        // the tenant scope is dropped as well (role grants may have been the source of the permission).
+        // Deleting a role revokes whatever its members had; one tenant sweep covers every affected subject.
         Assert.True((await roles.AddToRoleAsync(user.Id, "editors")).IsSuccess);
         recorder.Users.Clear();
         recorder.Tenants.Clear();
         Assert.True((await roles.DeleteAsync(role.Id)).IsSuccess);
-        Assert.Contains(subject, recorder.Users);
+        Assert.Empty(recorder.Users);
         Assert.Equal([1L], recorder.Tenants);
 
+        undo.Dispose();
+    }
+
+    [Fact]
+    public async Task UserGrantChangesInvalidateTheTenantOnce()
+    {
+        var recorder = new RecordingInvalidator();
+        using var provider = BuildProvider(services =>
+            services.AddSingleton<IAtriumPermissionCacheInvalidator>(recorder));
+        using var scope = provider.CreateScope();
+        var undo = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(TenantOne);
+        var users = scope.ServiceProvider.GetRequiredService<IAtriumUserManager>();
+        var grants = scope.ServiceProvider.GetRequiredService<IAtriumPermissionGrantManager>();
+        var user = (await users.CreateAsync("ada", "Password1234")).Value;
+
+        recorder.Users.Clear();
+        recorder.Tenants.Clear();
+        Assert.True((await grants.SetAsync("U", user.Id.ToString(CultureInfo.InvariantCulture), ["Docs.Write"], isGranted: true)).IsSuccess);
+
+        Assert.Empty(recorder.Users);
+        Assert.Equal([1L], recorder.Tenants);
         undo.Dispose();
     }
 

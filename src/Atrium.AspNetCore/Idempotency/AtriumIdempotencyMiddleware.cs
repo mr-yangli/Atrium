@@ -166,14 +166,17 @@ public sealed class AtriumIdempotencyMiddleware(
                     // When a unit of work adapter is registered, the middleware owns the transaction:
                     // the endpoint enlists its writes via IAtriumUnitOfWorkManager.Current, the store
                     // enlists the completion record, and one commit settles both. Without an adapter
-                    // the existing store semantics apply.
+                    // the existing store semantics apply. An endpoint filter that already opened one
+                    // is joined rather than duplicated, since a scope hosts a single unit of work.
                     var manager = context.RequestServices.GetService<IAtriumUnitOfWorkManager>();
                     IAtriumUnitOfWork? unitOfWork = null;
                     if (manager is not null && manager.Current is null)
                     {
-                        unitOfWork = manager.Begin();
+                        unitOfWork = await manager.BeginAsync(cancellationToken: context.RequestAborted)
+                            .ConfigureAwait(false);
                     }
 
+                    Exception? endpointFailure = null;
                     try
                     {
                         await ExecuteAndStoreAsync(
@@ -185,11 +188,27 @@ public sealed class AtriumIdempotencyMiddleware(
                             store,
                             unitOfWork).ConfigureAwait(false);
                     }
+                    catch (Exception exception)
+                    {
+                        endpointFailure = exception;
+                        throw;
+                    }
                     finally
                     {
                         if (unitOfWork is { IsCompleted: false })
                         {
-                            await unitOfWork.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                            // The same rule the endpoint filter applies, because whichever of the two opened
+                            // the boundary is the one that has to settle it. An endpoint that records a
+                            // refusal on purpose keeps that record even here.
+                            if (endpointFailure is not null
+                                && AtriumUnitOfWorkRejection.KeepsRecordedWork(context, endpointFailure))
+                            {
+                                await CommitRefusalAsync(unitOfWork, context).ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                await unitOfWork.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                            }
                         }
 
                         if (unitOfWork is not null)
@@ -208,6 +227,25 @@ public sealed class AtriumIdempotencyMiddleware(
         finally
         {
             CryptographicOperations.ZeroMemory(fingerprint);
+        }
+    }
+
+    /// <summary>
+    /// Commits what a refusal recorded, without letting a settlement problem replace the exception the
+    /// caller is owed.
+    /// </summary>
+    async Task CommitRefusalAsync(IAtriumUnitOfWork unitOfWork, HttpContext context)
+    {
+        try
+        {
+            await unitOfWork.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception settlementFailure)
+        {
+            logger.LogError(
+                settlementFailure,
+                "The unit of work of a refused idempotent request could not be committed. TraceId: {TraceId}",
+                context.TraceIdentifier);
         }
     }
 

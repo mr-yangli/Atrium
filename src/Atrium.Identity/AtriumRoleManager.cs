@@ -85,13 +85,8 @@ public sealed class AtriumRoleManager(
         db.Roles.Remove(role);
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
-        // Deleting a role silently revokes everything its members had, and those subjects are exactly the
-        // rows this method already loaded, so no tenant-wide sweep is needed.
-        foreach (var membership in memberships)
-        {
-            await InvalidateSubjectAsync(membership.UserId, cancellationToken).ConfigureAwait(false);
-        }
-
+        // One tenant-wide invalidation covers every member of the deleted role. Invalidating each subject
+        // first would only repeat the same epoch bump and pattern scan for rows this sweep already removes.
         await InvalidateTenantAsync(cancellationToken).ConfigureAwait(false);
         return AtriumResult.Success();
     }
@@ -174,22 +169,22 @@ public sealed class AtriumRoleManager(
         long userId,
         CancellationToken cancellationToken = default)
     {
-        var memberships = await db.UserRoles
+        var roleIds = await db.UserRoles
             .Where(membership => membership.UserId == userId)
+            .Select(static membership => membership.RoleId)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
-        if (memberships.Count == 0)
+        if (roleIds.Count == 0)
         {
             return [];
         }
 
-        var roleIds = memberships.Select(static membership => membership.RoleId).ToArray();
-        var roles = await db.Roles
+        return await db.Roles
             .Where(role => roleIds.Contains(role.Id))
             .OrderBy(static role => role.NormalizedName)
+            .Select(static role => role.Name)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
-        return roles.Select(static role => role.Name).ToArray();
     }
 
     async ValueTask TouchUserAsync(AtriumUser user, CancellationToken cancellationToken)

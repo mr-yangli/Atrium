@@ -1,30 +1,45 @@
+using System.Security.Claims;
+
 namespace Atrium.Security;
 
 /// <summary>Ambient execution principal holder for background and system work.</summary>
+/// <remarks>
+/// The claims identity is built when the principal is set, once, and travels with it in the flow. A
+/// principal is set a handful of times in the life of a job, while identity facts are read for every
+/// audited column and every permission check, so building the identity on each read was the wrong place to
+/// pay for it.
+/// </remarks>
 internal sealed class AtriumExecutionContext : IAtriumExecutionContext
 {
-    static readonly AsyncLocal<AtriumExecutionPrincipal?> FlowPrincipal = new();
+    static readonly AsyncLocal<FlowState?> Flow = new();
 
-    public AtriumExecutionPrincipal? Principal => FlowPrincipal.Value;
+    /// <inheritdoc />
+    public AtriumExecutionPrincipal? Principal => Flow.Value?.Principal;
 
+    /// <inheritdoc />
+    public ClaimsIdentity? Identity => Flow.Value?.Identity;
+
+    /// <inheritdoc />
     public IDisposable Set(AtriumExecutionPrincipal? principal)
     {
-        var previous = FlowPrincipal.Value;
-        if (Nullable.Equals(previous, principal))
+        var previous = Flow.Value;
+        if (Nullable.Equals(previous?.Principal, principal))
         {
             return NullScope.Instance;
         }
 
-        FlowPrincipal.Value = principal;
+        Flow.Value = principal is { } value ? new FlowState(value, value.ToIdentity()) : null;
         return new ChangeScope(previous);
     }
 
+    sealed record FlowState(AtriumExecutionPrincipal Principal, ClaimsIdentity Identity);
+
     sealed class ChangeScope : IDisposable
     {
-        readonly AtriumExecutionPrincipal? _previous;
+        readonly FlowState? _previous;
         int _restored;
 
-        public ChangeScope(AtriumExecutionPrincipal? previous) => _previous = previous;
+        public ChangeScope(FlowState? previous) => _previous = previous;
 
         public void Dispose()
         {
@@ -33,7 +48,7 @@ internal sealed class AtriumExecutionContext : IAtriumExecutionContext
                 return;
             }
 
-            FlowPrincipal.Value = _previous;
+            Flow.Value = _previous;
         }
     }
 

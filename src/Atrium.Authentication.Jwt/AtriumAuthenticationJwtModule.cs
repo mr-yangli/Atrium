@@ -13,7 +13,9 @@ namespace Atrium.Authentication.Jwt;
 /// </summary>
 /// <remarks>
 /// Keys are host configuration and are validated during startup, so an unset, short, or duplicated key
-/// fails the host instead of producing tokens that another instance cannot validate.
+/// fails the host instead of producing tokens that another instance cannot validate. Issuer, audience,
+/// lifetimes, and signing keys are read from <c>Atrium:Jwt</c>; the key material itself belongs in a
+/// protected source such as user secrets or a secret store, never in a committed file.
 /// </remarks>
 [DependsOn(typeof(AtriumIdentityModule), typeof(AtriumAspNetCoreModule), typeof(AtriumSecurityModule))]
 public sealed class AtriumAuthenticationJwtModule : AtriumModule
@@ -22,7 +24,7 @@ public sealed class AtriumAuthenticationJwtModule : AtriumModule
     public override void ConfigureServices(AtriumModuleContext context)
     {
         var services = context.Services;
-        services.AddOptions<AtriumJwtOptions>()
+        context.Bind<AtriumJwtOptions>()
             .Validate(
                 static options =>
                 {

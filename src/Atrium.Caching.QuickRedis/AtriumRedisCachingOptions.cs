@@ -1,8 +1,23 @@
 namespace Atrium.Caching.QuickRedis;
 
 /// <summary>Options for the QuickRedis backed cache.</summary>
+/// <remarks>
+/// Bound from <c>Atrium:Caching:Redis</c>. A <see cref="ConnectionString"/> there is all a standalone
+/// deployment needs; a host with another topology (replica set, sentinel, cluster) builds the client
+/// itself and calls <c>AddAtriumRedisCache</c> with it.
+/// </remarks>
 public sealed class AtriumRedisCachingOptions
 {
+    /// <summary>
+    /// Connection string of a standalone Redis server. When set, <see cref="AtriumCachingQuickRedisModule"/>
+    /// owns the client and its connection pool is disposed with the host.
+    /// </summary>
+    /// <remarks>
+    /// A credential inside it is a secret: keep it under <c>ConnectionStrings</c> or a protected source and
+    /// leave this property for development settings.
+    /// </remarks>
+    public string? ConnectionString { get; set; }
+
     /// <summary>
     /// The key prefix that namespaces every entry. Capacity and eviction are the server's responsibility
     /// (<c>maxmemory</c> and policy), and <see cref="IAtriumCache.ClearAsync"/> only removes keys under this

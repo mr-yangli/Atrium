@@ -1,7 +1,9 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using Atrium.AspNetCore.HttpApi;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -43,7 +45,8 @@ public sealed class AtriumAuditLoggingMiddleware(
 
         var writer = context.RequestServices.GetService<IAtriumAuditLogWriter>();
         if (writer is null || !settings.IsEnabled || IsExcluded(context))
-        {            await next(context).ConfigureAwait(false);
+        {
+            await next(context).ConfigureAwait(false);
             return;
         }
 
@@ -52,7 +55,7 @@ public sealed class AtriumAuditLoggingMiddleware(
 
         var request = context.Request;
         var parameters = settings.CaptureRequestParameters
-            ? await ReadParametersAsync(request).ConfigureAwait(false)
+            ? await ReadParametersAsync(request, context.RequestAborted).ConfigureAwait(false)
             : null;
         ResponseCapture? capture = settings.CaptureResponses ? new ResponseCapture(context, settings) : null;
         var started = Stopwatch.GetTimestamp();
@@ -83,16 +86,28 @@ public sealed class AtriumAuditLoggingMiddleware(
 
             var duration = (int)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             writer.SetResponse(capture?.Body, context.Response.ContentType);
-            if (parameters is not null)
+            // A generated endpoint names the application service and method behind it, which is what an
+            // investigator searches for; a hand-mapped endpoint is described by what is known about it.
+            var service = context.GetEndpoint()?.Metadata.GetMetadata<AtriumApplicationServiceMetadata>();
+            if (parameters is not null || service is not null)
             {
                 writer.AddAction(new AtriumAuditActionInfo(
-                    MethodName: $"{request.Method} {request.Path}",
-                    ServiceName: context.GetEndpoint()?.DisplayName,
-                    Parameters: parameters,
+                    MethodName: service?.MethodName ?? $"{request.Method} {request.Path}",
+                    ServiceName: service?.ServiceName ?? context.GetEndpoint()?.DisplayName,
+                    Parameters: parameters?.Values,
                     DurationMilliseconds: duration));
             }
 
-            await CompleteAsync(writer, context, failure).ConfigureAwait(false);
+            try
+            {
+                await CompleteAsync(writer, context, failure).ConfigureAwait(false);
+            }
+            finally
+            {
+                // The body element on the action row is only valid inside its document, so the document
+                // outlives the write and is released whatever that write did.
+                parameters?.Dispose();
+            }
         }
     }
 
@@ -158,61 +173,166 @@ public sealed class AtriumAuditLoggingMiddleware(
             ClientIpAddress: context.Connection.RemoteIpAddress?.ToString(),
             BrowserUserAgent: request.Headers.UserAgent.ToString());
 
-    async Task<IReadOnlyDictionary<string, object?>?> ReadParametersAsync(HttpRequest request)
+    /// <returns>The request parameters, or null when it carried neither a query nor a body.</returns>
+    static async Task<RequestParameters?> ReadParametersAsync(HttpRequest request, CancellationToken cancellationToken)
     {
-        var parameters = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        var parameters = new RequestParameters();
         foreach (var pair in request.Query)
         {
-            parameters[pair.Key] = pair.Value.ToString();
+            parameters.Add(pair.Key, pair.Value.ToString());
         }
 
-        if (request.HasJsonContentType() && request.ContentLength is null or > 0 && request.ContentLength < MaximumBufferedBytes)
+        if (request.HasJsonContentType() && request.ContentLength is null or > 0 and < MaximumBufferedBytes)
         {
-            var body = await ReadBodyAsync(request).ConfigureAwait(false);
-            if (body is not null)
+            await ReadBodyAsync(request, parameters, cancellationToken).ConfigureAwait(false);
+        }
+
+        return parameters.HasValues ? parameters : null;
+    }
+
+    /// <summary>
+    /// Reads the JSON body into a pooled buffer and parses it in place, leaving the body positioned at its
+    /// start for the handler.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Reading the body into a string and cloning the parsed document decoded it into UTF-16 and then built
+    /// the DOM a second time, for every audited request.
+    /// </para>
+    /// <para>
+    /// The cap now also holds when the length is not announced: a chunked upload used to be read to its
+    /// end before anything looked at the size.
+    /// </para>
+    /// </remarks>
+    static async Task ReadBodyAsync(HttpRequest request, RequestParameters parameters, CancellationToken cancellationToken)
+    {
+        request.EnableBuffering();
+        var body = request.Body;
+        var position = body.Position;
+        var buffer = ArrayPool<byte>.Shared.Rent((int)Math.Clamp(request.ContentLength ?? 0L, 1024L, MaximumBufferedBytes));
+        JsonDocument? document = null;
+        object? value = null;
+        var borrowed = false;
+        try
+        {
+            var total = 0;
+            while (total != request.ContentLength)
             {
-                parameters["body"] = body;
+                if (total == buffer.Length)
+                {
+                    if (buffer.Length >= MaximumBufferedBytes)
+                    {
+                        // Too large to record. What remains is left for the handler to read or reject.
+                        return;
+                    }
+
+                    var larger = ArrayPool<byte>.Shared.Rent(Math.Min(buffer.Length * 2, MaximumBufferedBytes));
+                    buffer.AsSpan(0, total).CopyTo(larger);
+                    ArrayPool<byte>.Shared.Return(buffer);
+                    buffer = larger;
+                }
+
+                var read = await body.ReadAsync(buffer.AsMemory(total), cancellationToken).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                total += read;
+            }
+
+            var content = new ReadOnlySpan<byte>(buffer, 0, total);
+            if (content.IsEmpty || content.IndexOfAnyExcept(" \t\r\n"u8) < 0)
+            {
+                return;
+            }
+
+            try
+            {
+                // Parsed rather than kept as text so the redactor can mask credential-shaped members by name.
+                if (content.StartsWith("\xFF\xFE"u8) || content.StartsWith("\xFE\xFF"u8))
+                {
+                    // JSON is UTF-8 by definition. A UTF-16 body is decoded first instead of getting a
+                    // second in-place parser for a case the specification does not even allow.
+                    document = JsonDocument.Parse(DecodeUtf16(content), JsonOptions);
+                }
+                else
+                {
+                    var start = content.StartsWith("\xEF\xBB\xBF"u8) ? 3 : 0;
+                    document = JsonDocument.Parse(new ReadOnlyMemory<byte>(buffer, start, total - start), JsonOptions);
+                    borrowed = true;
+                }
+
+                value = document.RootElement;
+            }
+            catch (JsonException)
+            {
+                // Not JSON after all: kept as text so the row still shows what was sent.
+                value = Encoding.UTF8.GetString(content);
+            }
+        }
+        finally
+        {
+            body.Position = position;
+            if (!borrowed)
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
             }
         }
 
-        return parameters.Count == 0 ? null : parameters;
+        parameters.Add("body", value);
+        if (borrowed)
+        {
+            parameters.Borrow(buffer, document!);
+        }
     }
 
-    async Task<object?> ReadBodyAsync(HttpRequest request)
-    {
-        request.EnableBuffering();
-        using var reader = new StreamReader(
-            request.Body,
-            Encoding.UTF8,
-            detectEncodingFromByteOrderMarks: true,
-            bufferSize: 4096,
-            leaveOpen: true);
-        var text = await reader.ReadToEndAsync(request.HttpContext.RequestAborted).ConfigureAwait(false);
-        request.Body.Position = 0;
+    static string DecodeUtf16(ReadOnlySpan<byte> content)
+        => content[0] == 0xFF
+            ? Encoding.Unicode.GetString(content[2..])
+            : Encoding.BigEndianUnicode.GetString(content[2..]);
 
-        if (string.IsNullOrWhiteSpace(text))
+    static readonly JsonDocumentOptions JsonOptions = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
+
+    /// <summary>
+    /// The parameters recorded on the action row.
+    /// </summary>
+    /// <remarks>
+    /// A UTF-8 body is parsed over the pooled buffer it was read into, so the body element is valid only
+    /// while the document lives and the buffer belongs to this object until then: it is written to the row
+    /// during completion and released right after, document first because the document reads the buffer.
+    /// </remarks>
+    sealed class RequestParameters : IDisposable
+    {
+        Dictionary<string, object?>? _values;
+        byte[]? _buffer;
+        JsonDocument? _document;
+
+        /// <summary>Query values plus <c>body</c> when the request carried one.</summary>
+        public IReadOnlyDictionary<string, object?>? Values => _values;
+
+        /// <summary>Whether anything was collected at all.</summary>
+        public bool HasValues => _values is not null;
+
+        /// <summary>Adds one value, starting the collection on first use.</summary>
+        public void Add(string name, object? value)
+            => (_values ??= new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase))[name] = value;
+
+        /// <summary>Takes over the pooled buffer that <paramref name="document"/> is parsed over.</summary>
+        public void Borrow(byte[] buffer, JsonDocument document)
         {
-            return null;
+            _buffer = buffer;
+            _document = document;
         }
 
-        // Parsed first so the redactor can mask credential-shaped members inside the body by their names.
-        return TryParse(text, out var element) ? element : text;
-    }
-
-    static bool TryParse(string text, out JsonElement element)
-    {
-        try
+        /// <summary>Releases the body document and the buffer it borrows.</summary>
+        public void Dispose()
         {
-            using var document = JsonDocument.Parse(
-                text,
-                new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
-            element = document.RootElement.Clone();
-            return true;
-        }
-        catch (JsonException)
-        {
-            element = default;
-            return false;
+            _document?.Dispose();
+            if (_buffer is not null)
+            {
+                ArrayPool<byte>.Shared.Return(_buffer);
+            }
         }
     }
 

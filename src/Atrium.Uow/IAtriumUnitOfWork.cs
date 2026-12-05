@@ -2,9 +2,9 @@ namespace Atrium.Uow;
 
 /// <summary>An explicit unit of work boundary.</summary>
 /// <remarks>
-/// Begin happens synchronously so a store can install its transaction in the caller's execution frame;
-/// suspension across an async callee is not reliable. Completion is async, and an undisposed unit of work
-/// rolls back instead of silently committing.
+/// Opening the boundary is a synchronous step so a store can pin its transaction before any statement runs;
+/// use <see cref="IAtriumUnitOfWorkManager.BeginAsync"/> to open one without suspending the caller.
+/// Completion is async, and an undisposed unit of work rolls back instead of silently committing.
 /// </remarks>
 public interface IAtriumUnitOfWork : IAsyncDisposable
 {

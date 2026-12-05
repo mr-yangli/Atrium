@@ -20,13 +20,14 @@ namespace Atrium.Core.Tests;
 public sealed class AtriumSettingsTests : IDisposable
 {
     readonly string _database = Path.Combine(Path.GetTempPath(), $"atrium-settings-{Guid.NewGuid():N}.db");
+    readonly TestTimeProvider _clock = new(new DateTimeOffset(2030, 1, 2, 3, 4, 5, TimeSpan.Zero));
     readonly ServiceProvider _provider;
     readonly List<IDisposable> _scopes = [];
 
     public AtriumSettingsTests()
     {
         var services = new ServiceCollection();
-        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<TimeProvider>(_clock);
         services.AddLogging();
         // Registered before the module graph so the security module leaves it alone: these tests change who
         // the subject is between assertions, which a read-only stand-in cannot express.
@@ -225,6 +226,38 @@ public sealed class AtriumSettingsTests : IDisposable
         // caller can only ever write their own row, or nobody could give a preference a starting value.
         await Scope(tenantId: 1, userId: "admin").SetAsync("Ui.Theme", "dark");
         Assert.Equal("dark", await Scope(tenantId: 1, userId: "someone-else").GetAsync("Ui.Theme"));
+    }
+
+    [Fact]
+    public async Task StoreTimestampsUseTheRegisteredClock()
+    {
+        var created = _clock.GetUtcNow().UtcDateTime;
+        await Scope().SetAsync("Trading.Locale", "en");
+
+        using (var scope = _provider.CreateScope())
+        {
+            var orm = scope.ServiceProvider.GetRequiredService<QuickSqlOrm>();
+            var row = await orm.Select<AtriumSettingRecord>()
+                .Where(record => record.Name == "Trading.Locale" && record.OwnerKey == "host")
+                .FirstOrDefaultAsync(TestContext.Current.CancellationToken);
+            Assert.NotNull(row);
+            Assert.Equal(created, row.CreatedAt);
+            Assert.Null(row.ModifiedAt);
+        }
+
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        await Scope().SetAsync("Trading.Locale", "fr");
+
+        using (var scope = _provider.CreateScope())
+        {
+            var orm = scope.ServiceProvider.GetRequiredService<QuickSqlOrm>();
+            var row = await orm.Select<AtriumSettingRecord>()
+                .Where(record => record.Name == "Trading.Locale" && record.OwnerKey == "host")
+                .FirstOrDefaultAsync(TestContext.Current.CancellationToken);
+            Assert.NotNull(row);
+            Assert.Equal(created, row.CreatedAt);
+            Assert.Equal(created.AddMinutes(5), row.ModifiedAt);
+        }
     }
 
     [Fact]

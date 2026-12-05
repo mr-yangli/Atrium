@@ -149,6 +149,12 @@ public sealed class AtriumAuditLogWriter(
         // The unit of work saves participants before committing, so audit rows share the transaction.
         => WriteAsync(AtriumAuditResult.Success, statusCode: null, null, terminal: !_requestContext, cancellationToken);
 
+    /// <summary>
+    /// Whether anything was recorded since the last write. A unit of work pass has nothing to commit when
+    /// the request recorded nothing, and writing a root row for it would turn every read into an audit entry.
+    /// </summary>
+    bool HasBufferedRows => _changes.Count > 0 || _actions.Count > 0 || _errors.Count > 0;
+
     /// <inheritdoc />
     ValueTask IAtriumUnitOfWorkParticipant.RollbackAsync(CancellationToken cancellationToken)
     {
@@ -197,6 +203,13 @@ public sealed class AtriumAuditLogWriter(
 
         if (!terminal && _entryId is null)
         {
+            return;
+        }
+
+        if (!terminal && !HasBufferedRows)
+        {
+            // A unit of work is committing and this request recorded nothing worth committing with it. The
+            // middleware still completes the row if the request turned out to be worth a record on its own.
             return;
         }
 
@@ -371,31 +384,44 @@ public sealed class AtriumAuditLogWriter(
 
     async ValueTask WriteChangesAsync(AtriumAuditLogRecord entry, CancellationToken cancellationToken)
     {
+        if (_changes.Count == 0)
+        {
+            return;
+        }
+
+        // Materialized first and inserted as one multi-row statement. One round trip per changed column
+        // made the audit trail the most expensive part of a write: a save that touched fifty entities of
+        // ten columns spent five hundred round trips inside the business transaction.
+        var rows = new List<AtriumAuditLogChangeRecord>();
         foreach (var changeSet in _changes)
         {
             if (changeSet.Changes.Count == 0)
             {
-                await orm.Insert(NewChange(entry, changeSet, propertyName: null, original: null, updated: null))
-                    .ExecuteAffrowsAsync(cancellationToken)
-                    .ConfigureAwait(false);
+                rows.Add(NewChange(entry, changeSet, propertyName: null, original: null, updated: null));
                 continue;
             }
 
             foreach (var change in changeSet.Changes)
             {
-                await orm.Insert(NewChange(
-                        entry,
-                        changeSet,
-                        change.PropertyName,
-                        redactor.Describe(change.OldValue, change.PropertyName),
-                        redactor.Describe(change.NewValue, change.PropertyName)))
-                    .ExecuteAffrowsAsync(cancellationToken)
-                    .ConfigureAwait(false);
+                rows.Add(NewChange(
+                    entry,
+                    changeSet,
+                    change.PropertyName,
+                    redactor.Describe(change.OldValue, change.PropertyName),
+                    redactor.Describe(change.NewValue, change.PropertyName)));
             }
         }
 
         _changes.Clear();
+        await InsertRowsAsync(rows, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>Writes child rows in one statement. A single row keeps the single-row path, which is cheaper than a multi-value one.</summary>
+    Task<int> InsertRowsAsync<T>(List<T> rows, CancellationToken cancellationToken)
+        where T : class
+        => rows.Count == 1
+            ? orm.Insert(rows[0]).ExecuteAffrowsAsync(cancellationToken)
+            : orm.InsertRange(rows).ExecuteAffrowsAsync(cancellationToken);
 
     AtriumAuditLogChangeRecord NewChange(
         AtriumAuditLogRecord entry,
@@ -417,10 +443,16 @@ public sealed class AtriumAuditLogWriter(
 
     async ValueTask WriteActionsAsync(AtriumAuditLogRecord entry, CancellationToken cancellationToken)
     {
+        if (_actions.Count == 0)
+        {
+            return;
+        }
+
         var settings = options.Value;
+        var rows = new List<AtriumAuditLogActionRecord>(_actions.Count);
         foreach (var action in _actions)
         {
-            await orm.Insert(new AtriumAuditLogActionRecord
+            rows.Add(new AtriumAuditLogActionRecord
             {
                 Id = ids.NextId(),
                 TenantId = entry.TenantId,
@@ -432,19 +464,26 @@ public sealed class AtriumAuditLogWriter(
                     : null,
                 ExecutionTime = clock.GetUtcNow().UtcDateTime,
                 DurationMilliseconds = action.DurationMilliseconds,
-            }).ExecuteAffrowsAsync(cancellationToken).ConfigureAwait(false);
+            });
         }
 
         _actions.Clear();
+        await InsertRowsAsync(rows, cancellationToken).ConfigureAwait(false);
     }
 
     async ValueTask WriteErrorsAsync(AtriumAuditLogRecord entry, CancellationToken cancellationToken)
     {
+        if (_errors.Count == 0)
+        {
+            return;
+        }
+
         var settings = options.Value;
         var ordinal = _lastErrorOrdinal;
+        var rows = new List<AtriumAuditLogErrorRecord>();
         foreach (var exception in Flatten(_errors))
         {
-            await orm.Insert(new AtriumAuditLogErrorRecord
+            rows.Add(new AtriumAuditLogErrorRecord
             {
                 Id = ids.NextId(),
                 TenantId = entry.TenantId,
@@ -460,11 +499,12 @@ public sealed class AtriumAuditLogWriter(
                 Data = settings.IncludeExceptionData && exception.Data.Count > 0
                     ? Truncate(redactor.ToJson(exception.Data, 2048), 2048)
                     : null,
-            }).ExecuteAffrowsAsync(cancellationToken).ConfigureAwait(false);
+            });
         }
 
         _lastErrorOrdinal = ordinal;
         _errors.Clear();
+        await InsertRowsAsync(rows, cancellationToken).ConfigureAwait(false);
     }
 
     static IEnumerable<Exception> Flatten(IEnumerable<Exception> errors)

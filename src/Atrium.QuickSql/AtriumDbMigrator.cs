@@ -73,7 +73,9 @@ public static class AtriumDbMigrator
                 var contributor = FindContributor(provider, name, version);
                 var context = new DataSeedContext(provider, tenantId);
 
-                await using var unitOfWork = unitOfWorkManager.Begin();
+                await using var unitOfWork = await unitOfWorkManager
+                    .BeginAsync(cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
                 try
                 {
                     // The runner reports whether it actually ran, which distinguishes a skipped version from

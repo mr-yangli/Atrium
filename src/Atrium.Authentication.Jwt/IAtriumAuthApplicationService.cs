@@ -16,7 +16,15 @@ namespace Atrium.Authentication.Jwt;
 /// Rate limiting is deliberately not applied here. Only the host knows its exposure, and login and refresh
 /// need separate policies so exhausting one does not lock out the other.
 /// </para>
+/// <para>
+/// These endpoints run in the conventional unit of work, with one carve-out. A refused sign-in or refresh is
+/// an outcome the framework records on purpose: the failed-attempt counter and the lockout it leads to, or
+/// the token family revoked because a stolen value was replayed. Rolling those back with the refusal would
+/// hand the attacker a clean slate for every attempt, so a refusal commits what was written. An unexpected
+/// failure still rolls back.
+/// </para>
 /// </remarks>
+[AtriumUnitOfWork(CommitOnRejection = true)]
 public interface IAtriumAuthApplicationService : IApplicationService
 {
     /// <summary>Exchanges credentials for an access token and the first refresh token of a family.</summary>

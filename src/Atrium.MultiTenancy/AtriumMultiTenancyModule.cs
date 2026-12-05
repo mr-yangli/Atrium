@@ -9,13 +9,18 @@ namespace Atrium.MultiTenancy;
 /// <summary>
 /// Registers tenant registration, resolution, and the fail-closed membership default.
 /// </summary>
+/// <remarks>
+/// Tenants, domain mappings, and the client-selection switch are read from the <c>Atrium:MultiTenancy</c>
+/// configuration section, so an operator registers a tenant without touching host code. A host that keeps
+/// tenant rows in a database replaces <see cref="ITenantStore"/> and the bound list is simply unused.
+/// </remarks>
 [DependsOn(typeof(AtriumMultiTenancyAbstractionsModule), typeof(AtriumSecurityModule))]
 public sealed class AtriumMultiTenancyModule : AtriumModule
 {
     /// <inheritdoc />
     public override void ConfigureServices(AtriumModuleContext context)
     {
-        context.Services.AddOptions<AtriumMultiTenancyOptions>();
+        context.Bind<AtriumMultiTenancyOptions>();
         context.Services.TryAddSingleton<ITenantStore, ConfigurationTenantStore>();
         context.Services.TryAddSingleton<ITenantMemberValidator, DenyAllTenantMemberValidator>();
         context.Services.TryAddScoped<ITenantResolver, AtriumTenantResolver>();

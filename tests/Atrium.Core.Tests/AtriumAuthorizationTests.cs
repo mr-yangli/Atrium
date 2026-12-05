@@ -52,6 +52,35 @@ public sealed class AtriumAuthorizationTests
         }
     }
 
+    [Fact]
+    public async Task ExecutionPrincipalDoesNotOutliveItsScopeAcrossAnAwait()
+    {
+        // The migrator, the DbMigrator and every background job sets a system principal and steps out of it.
+        // If the ambient write survived the using block, the next thing running on that flow would be
+        // authenticated as the system even though nothing set it — which for an anonymous web request means
+        // a caller asking for their own data gets the system principal instead.
+        var store = new TestGrantStore();
+        using var provider = BuildProvider(store);
+        using var scope = provider.CreateScope();
+        var execution = scope.ServiceProvider.GetRequiredService<IAtriumExecutionContext>();
+        var currentUser = scope.ServiceProvider.GetRequiredService<ICurrentUser>();
+
+        Assert.False(currentUser.IsAuthenticated);
+
+        using (execution.Set(new AtriumExecutionPrincipal("user-1", "Ada", ["manager"])))
+        {
+            Assert.True(currentUser.IsAuthenticated);
+
+            // A real suspension, so the completion continues somewhere else and cannot inherit the write
+            // by accident of the thread it happened to run on.
+            await Task.Yield();
+            Assert.True(currentUser.IsAuthenticated);
+        }
+
+        await Task.Yield();
+        Assert.False(currentUser.IsAuthenticated);
+    }
+
     sealed class GrantEverythingProvider : IPermissionValueProvider
     {
         public string Name => "grant-all";

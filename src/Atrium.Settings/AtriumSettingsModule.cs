@@ -19,7 +19,10 @@ public sealed class AtriumSettingsModule : AtriumModule
     /// <inheritdoc />
     public override void ConfigureServices(AtriumModuleContext context)
     {
-        context.Services.AddOptions<AtriumSettingsOptions>()
+        // The module's own knobs sit one level below the deployment values they govern: Atrium:Settings
+        // holds the deployment-level setting values (Atrium:Settings:<name>), so reading the options from
+        // that same section would let any setting named like an option overwrite it.
+        context.Bind<AtriumSettingsOptions>("Atrium:Settings:Options")
             .Validate(
                 static options =>
                 {

@@ -13,14 +13,30 @@ public static class AtriumAuthorizationServiceCollectionExtensions
     /// a usable policy, while explicitly registered policies keep priority.
     /// </summary>
     /// <remarks>
-    /// Call this from the host after <c>AddAuthorization</c> and with <see cref="AtriumAuthorizationModule"/>
-    /// in the module graph. It wraps rather than replaces the existing provider, so a host that supplied
-    /// its own keeps its behavior for names it recognizes.
+    /// <para>
+    /// <see cref="AtriumAuthorizationModule"/> calls this itself, so a host normally does not. Calling it
+    /// again is a no-op, and it remains the way to wire the policies for a host that composes without that
+    /// module: it wraps rather than replaces the existing provider, so a host that supplied its own keeps its
+    /// behavior for names it recognizes. A custom provider must therefore be registered before this call.
+    /// </para>
+    /// <para>
+    /// A bare name resolves to the requirement <see cref="AtriumPermissionRequirement"/>; a name no module
+    /// defines resolves to a policy that denies, because a typo in a policy must not open an endpoint.
+    /// </para>
     /// </remarks>
     public static IServiceCollection AddAtriumPermissionPolicies(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
         services.AddOptions<AuthorizationOptions>();
+
+        // One wiring is enough: a second call would only wrap the wrapper, since by then the provider it
+        // finds is the one this method installed.
+        if (services.Any(descriptor => descriptor.ServiceType == typeof(AtriumPermissionPolicyAnchor)))
+        {
+            return services;
+        }
+
+        services.AddSingleton<AtriumPermissionPolicyAnchor>();
         var existing = FindPolicyProvider(services);
 
         // The handler is scoped because it evaluates the ambient subject through scoped services. ASP.NET
@@ -68,4 +84,7 @@ public static class AtriumAuthorizationServiceCollectionExtensions
             ? (IAuthorizationPolicyProvider)ActivatorUtilities.CreateInstance(provider, implementationType)
             : new DefaultAuthorizationPolicyProvider(provider.GetRequiredService<IOptions<AuthorizationOptions>>());
     }
+
+    // Internal on purpose: the convention scan only considers public types, so this never becomes a service.
+    sealed class AtriumPermissionPolicyAnchor;
 }

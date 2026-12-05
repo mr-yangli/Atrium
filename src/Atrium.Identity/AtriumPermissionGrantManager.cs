@@ -72,11 +72,12 @@ public sealed class AtriumPermissionGrantManager(
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(providerName);
         ArgumentException.ThrowIfNullOrWhiteSpace(resourceId);
-        var rows = await db.PermissionGrants
+        return await db.PermissionGrants
             .Where(grant => grant.ProviderName == providerName && grant.ResourceId == resourceId && grant.IsGranted)
+            .OrderBy(static grant => grant.PermissionName)
+            .Select(static grant => grant.PermissionName)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
-        return [.. rows.Select(static row => row.PermissionName).Order(StringComparer.Ordinal)];
     }
 
     /// <inheritdoc />
@@ -103,13 +104,8 @@ public sealed class AtriumPermissionGrantManager(
 
     async ValueTask InvalidateAsync(string providerName, string resourceId, CancellationToken cancellationToken)
     {
-        // A user's own grants affect only that subject; a role's grants affect an unknown set of members,
-        // so the whole tenant scope is dropped instead of waiting out the cache lifetime.
-        if (providerName == "U")
-        {
-            await cache.InvalidateUserAsync(resourceId, cancellationToken).ConfigureAwait(false);
-        }
-
+        // The tenant sweep covers both user and role grants. A preceding per-user invalidation would only
+        // repeat the same epoch bump and pattern scan for entries this sweep already removes.
         await cache.InvalidateTenantAsync(currentTenant.Id, cancellationToken).ConfigureAwait(false);
     }
 }

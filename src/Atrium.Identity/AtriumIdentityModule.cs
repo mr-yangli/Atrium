@@ -24,7 +24,9 @@ public sealed class AtriumIdentityModule : AtriumModule
     public override void ConfigureServices(AtriumModuleContext context)
     {
         var services = context.Services;
-        services.AddOptions<AtriumIdentityOptions>()
+        // Password policy, lockout, and refresh-token lifetime are deployment choices, so they are read
+        // from Atrium:Identity rather than fixed by the code that happens to register this module.
+        context.Bind<AtriumIdentityOptions>()
             .Validate(
                 static options =>
                 {

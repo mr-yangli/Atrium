@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\Atrium.AspNetCore\Atrium.AspNetCore.csproj" />
     <ProjectReference Include="..\Atrium.AuditLogging\Atrium.AuditLogging.csproj" />
     <ProjectReference Include="..\Atrium.Security\Atrium.Security.csproj" />
   </ItemGroup>

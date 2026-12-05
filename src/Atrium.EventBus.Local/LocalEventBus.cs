@@ -21,14 +21,21 @@ namespace Atrium.EventBus;
 /// The bus is scoped: handlers are resolved from the same dependency injection scope as the unit of work,
 /// so they see the same tenant, user, and change tracker.
 /// </para>
+/// <para>
+/// Handlers for an event are looked up in <see cref="AtriumDomainEventHandlerRegistry"/>, which knows the
+/// event type each registration declares. A scope therefore constructs only the handlers of the events it
+/// publishes, not every handler in the application, and each of them once.
+/// </para>
 /// </remarks>
 public sealed class LocalEventBus(
     IServiceProvider services,
+    AtriumDomainEventHandlerRegistry registry,
     IAtriumUnitOfWorkManager? unitOfWorkManager) : IAtriumEventBus
 {
     readonly Queue<object> _beforeCommit = new();
     readonly Queue<object> _afterCommit = new();
     readonly Dictionary<Type, IReadOnlyList<IAtriumDomainEventHandler>> _handlers = [];
+    readonly Dictionary<int, IAtriumDomainEventHandler> _instances = [];
 
     bool _scheduledBeforeCommit;
     bool _scheduledAfterCommit;
@@ -107,17 +114,28 @@ public sealed class LocalEventBus(
             return cached;
         }
 
-        var matched = new List<IAtriumDomainEventHandler>();
-        foreach (var candidate in services.GetServices<IAtriumDomainEventHandler>())
+        List<IAtriumDomainEventHandler>? matched = null;
+        foreach (var candidate in registry.For(eventType))
         {
-            if (candidate.EventType == eventType)
+            if (!_instances.TryGetValue(candidate.Order, out var handler))
             {
-                matched.Add(candidate);
+                // Scoped and transient registrations alike are created once per scope: a handler that
+                // serves two event types is one object here, as a scoped registration would be.
+                _instances[candidate.Order] = handler = (IAtriumDomainEventHandler)candidate.Activate(services, null);
             }
+
+            if (candidate.EventType is null && !handler.EventType.IsAssignableFrom(eventType))
+            {
+                // A registration whose event type only the instance knows.
+                continue;
+            }
+
+            (matched ??= []).Add(handler);
         }
 
         // Registration order is the documented execution order, so it must not be reordered here.
-        _handlers[eventType] = matched;
-        return matched;
+        IReadOnlyList<IAtriumDomainEventHandler> resolved = matched is null ? [] : matched;
+        _handlers[eventType] = resolved;
+        return resolved;
     }
 }

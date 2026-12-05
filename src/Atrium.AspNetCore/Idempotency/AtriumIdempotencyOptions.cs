@@ -3,10 +3,14 @@ using Atrium.AspNetCore.HttpApi;
 namespace Atrium.AspNetCore.Idempotency;
 
 /// <summary>Limits and retention settings for endpoints marked with <see cref="AtriumIdempotentAttribute"/>.</summary>
+/// <remarks>Bound from the <c>Atrium:Idempotency</c> configuration section.</remarks>
 public sealed class AtriumIdempotencyOptions
 {
     /// <summary>The request header used to carry the client-generated idempotency key.</summary>
     public const string HeaderName = "Idempotency-Key";
+
+    /// <summary>Configuration section this type is bound from.</summary>
+    public const string SectionName = "Atrium:Idempotency";
 
     /// <summary>Gets or sets the maximum request body size that can be fingerprinted.</summary>
     public long MaxRequestBodyBytes { get; set; } = 1024 * 1024;

@@ -49,7 +49,11 @@
 - [x] 审计按 §11.1.1 补全：四类记录（根/动作/变更/错误）、请求参数摘要、响应内容（默认关，永久排除 `/api/auth`）、错误明细三段（栈与 `Data` 默认不入库）、`[DisableAtriumAuditing]` 支持类型/方法/参数/属性、忽略清单与脱敏器可配置、`UseAtriumAuditLogging()` 中间件（在 `Atrium.AspNetCore`，理由见 §11.1.1）。测试册含 6 个活宿主用例。
 - [x] `IAtriumCache` 扩面（键管理 / Hash / Set / ZSet，不做 list/stream/pub-sub），删除框架内进程内 provider 与 `AtriumCachingOptions`，provider 由运行项目接入，缺 provider 时解析在启动期抛错；测试册用 `AtriumTestCache`（约定注册）离线跑，新命令族另有 3 个活 Redis 用例。
 - [x] 实现设置存储与覆盖规则（`Atrium.Settings` + `Atrium.Settings.QuickSql`）：声明式定义、`用户→租户→主机→部署配置→默认` 覆盖链、Scope 作为可改上限、类型与 AllowedValues/长度校验、敏感项默认不出列表、`OwnerKey` 唯一索引、可选缓存与前缀失效。12 个用例覆盖，见 §11.2。
-- [ ] 覆盖迁移重跑、种子幂等、事务失败恢复和事件顺序测试。
+- [x] 覆盖迁移重跑、种子幂等、事务失败恢复和事件顺序测试：迁移重跑与逐贡献者恢复见 `AtriumDbMigratorTests`；事务失败恢复新增 `AtriumEndpointUnitOfWorkTests`（生成的端点默认进工作单元、写失败回滚、拒绝保留证据、`CommitOnRejection` 在幂等持有的边界里同样生效），事件顺序见 `AtriumEventBusTests`。
+- [x] HTTP 管线改为贡献者组合：`UseAtriumPipeline()` + `IAtriumPipelineContributor` + `AtriumPipelineOrder`，卫星包各自交付 middleware 位置，扫描缺席时记警告而非静默（见 §6.2.1）。
+- [x] 数据保留落地：`IAtriumRetentionParticipant` 约定注册、`AtriumRetentionRunner` 分批跨库一轮、`Atrium:Retention` 节律；幂等只删已完成、审计只删本应用、refresh token 过宽限期（见 §11.7）。
+- [x] QuickSql 可由配置注册（`Atrium:QuickSql` 的 DbKind/连接串/SchemaSync/CommandTimeoutSeconds），常规部署不再写数据访问代码（见 §5.4）。
+- [ ] `Forwarded headers / request limits` 与相关性追踪还没有框架贡献者，反代部署需宿主自配（见 §6.2.1 的已知边界）。
 
 ## Phase 5 — 队列、后台作业、通知与存储
 

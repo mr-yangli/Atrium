@@ -473,6 +473,8 @@ SQL 文件级的版本化 migration（脚本资源、校验和、按目标库执
 
 种子分为“可安全重复执行的基线数据”和“只执行一次的版本化数据修复”。后者记录模块/种子版本和执行结果；失败应使迁移任务失败并可重试，不在 Web Host 每次启动时静默吞掉。密钥、初始管理员密码和环境专属凭证通过安全部署流程注入，不硬编码在种子代码中。
 
+**ORM 可由配置注册**：`Atrium:QuickSql` 里给出 `DbKind` 与 `ConnectionString`（或 `ConnectionStringName` 指向 `ConnectionStrings:`），`AtriumQuickSqlModule` 就完成注册，常规部署不再写任何数据访问代码；`SchemaSync` / `ForceSchemaSync` / `CommandTimeoutSeconds` 同样可配。命名了 `DbKind` 却没给连接串时在组合期报错，而不是让几层之外的 QuickSql 抛“连接串为空”。宿主自己调用 `AddAtriumQuickSqlOrm(...)` 时以宿主为准——模块只在尚无人注册 `QuickSqlOrm` 时才补。仍留在代码里的是只有代码能产出的东西：`IAtriumEntityTypeCreatedHandler`、软删除谓词、每实体的 `ConfigureContract`。
+
 ### 5.5 对象映射
 
 对象映射负责 DTO、命令模型、领域对象及响应模型之间的显式转换，不代替领域行为，也不应让外部输入任意覆盖实体字段。
@@ -576,6 +578,7 @@ Forwarded headers / request limits
 → authorization (permission policy)
 → ASP.NET Core rate limiter
 → optional AtriumPayloadProtection
+→ audit logging (request row, actions, changes)
 → optional Atrium idempotency replay
 → inner Atrium exception/envelope handler
 → generated endpoint + request DTO validation + scoped UoW
@@ -583,6 +586,16 @@ Forwarded headers / request limits
 ```
 
 按此顺序配置 `UseAtriumRateLimiter()`（必须在 routing 后；使用主体 partition 时应在 authentication 后）、`UseAtriumTenantResolution()`、`UseAtriumPayloadProtection()`、`UseAtriumIdempotency()` 和内层 `UseAtriumExceptionHandler()`。租户解析排在认证之后：令牌中的 tenant claim 只有在 principal 通过认证后才可信，客户端自选租户的成员校验同样需要已认证主体，放在认证前等于让未验证请求挑选数据边界。载荷保护先解密，使幂等摘要基于解密后的请求，并在响应回程加密已缓存的明文 envelope。内层异常处理器应位于幂等 middleware 内部，使 endpoint 的验证/业务错误也可重放；可在 routing 前另注册外层异常处理器，覆盖前置管线及幂等 provider 错误。认证/授权短路响应仍不加密。租户解析不信任任意请求头：只有 `DomainMappings` 里的受信域名可直接决定租户，header/query 候选必须先通过成员校验；被拒绝的候选返回 403，不会退回 host 作用域而扩大可见范围。
+
+### 6.2.1 管线贡献者（已实现）
+
+宿主只写一行 `application.UseAtriumPipeline()`，不再手工排 `Use...` 序列。每个自带 middleware 的包提供一个 `IAtriumPipelineContributor`：约定扫描登记它（`[AtriumCollectionContract(Singleton)]`），`UseAtriumPipeline()` 按 `Order` 升序执行（`OrderBy` 稳定，同序保持注册序）。位置的唯一真值是 `AtriumPipelineOrder` 常量：认证 100 → 租户解析 200 → 授权 300 → 限流 400 → 载荷保护 500 → 审计 600 → 幂等 700 → 内层异常处理 800 → OpenAPI 900，间隔 100 以便宿主贡献者插到两个框架步骤之间。这与 §6.2 的因果一致：租户解析要读已验证主体里的 claim，载荷保护必须先解密幂等才有稳定摘要，审计要在主体与租户已解析、响应尚未写出时记录。
+
+贡献者自己判断是否生效（`AtriumPipelineContext.IsEnabled(bool?, Type)` 三态开关 + 宿主是否注册了该服务），不生效就原样返回。需要映射端点的贡献者通过 `context.MapEndpoints(...)` 登记，统一在全部贡献者跑完后应用；此时 `IApplicationBuilder` 不是 `IEndpointRouteBuilder` 会一次性报错并说明改法，而不是让每个贡献者各报一次。
+
+**已知边界（未实现，故写在此处）**：§6.2 里 `Forwarded headers / request limits` 与 `correlation + tracing` 两步仍归宿主，框架没有对应贡献者。这不是纯洁癖：反代之后匿名请求的 `AtriumPrincipalIdempotencyPartitionResolver` 会以 `Connection.RemoteIpAddress` 分区，未启用 `UseForwardedHeaders` 时所有匿名流量共享一个幂等分区。宿主必须自行启用转发头，或在 `UseAtriumPipeline(configure)` 之前插入它。
+
+扫描未产出任何贡献者时（关掉约定扫描、裁剪/AOT 下 `Assembly.Load` 失败等），`UseAtriumPipeline()` 退回硬编码的六个框架步骤，此时卫星包的 middleware 会静默缺失——审计表一直空着、密文无人解密，而服务本身启动正常。因此框架步骤照常补齐，但只要被扫描到的贡献者集合里没有对应位置、而该位置所需的服务又确实注册了，就记一条 `LogWarning` 指名缺了哪一项（探测类型用程序集限定名，`Atrium.AspNetCore` 不因此引用卫星包）。
 
 ### 6.3 统一响应与异常
 
@@ -774,6 +787,16 @@ QuickSql `SaveChanges` 已自带事务策略，显式 UoW 与 ORM 内部事务�
 
 SQL 提交与 RabbitMQ 发布之间无法作单一原子提交。设计目标是 **at-least-once + 幂等去重 + 最终可恢复**，不是 exactly-once。每个事件包含稳定 message ID、类型/版本、tenant、correlation/causation 信息和发生时间，不在消息中携带访问令牌或不必要的个人数据。
 
+### 9.3 生成的应用服务端点默认进工作单元（已实现）
+
+源生成器给每个生成的端点挂 `AtriumUnitOfWorkEndpointFilter`，并写入 `AtriumApplicationServiceMetadata`（服务接口 + 方法名，供审计把动作行归到方法而不是 URL）。规则：端点始终有一个工作单元；写操作默认事务化，`GET/HEAD/OPTIONS` 不事务化——查询没有可回滚的东西，为它开事务只会把连接占到请求结束。方法返回后才提交，这样提交失败会表现为错误 envelope，而不是描述了一份从未落库数据的成功响应。作用域里已有边界时（幂等 middleware 先开）只加入不重复开，谁开谁结算。
+
+`[AtriumUnitOfWork]` 可写在方法上，也可写在服务接口上覆盖整张契约（方法上的声明优先，生成器按此顺序取值）。三个关键取值是枚举而不是可空类型：C# 不允许特性参数使用可空值类型（`bool?` 会直接 CS0655），可空写法等于交付一个没人设得了的开关；`AtriumUnitOfWorkTransaction`（`Inherited`/`Enabled`/`Disabled`）表达“这条端点是否事务化”，`AtriumUnitOfWorkIsolation`（`Default` + 五个级别）表达“用哪个隔离级别”，`IsDisabled` 彻底退出边界，`CommitOnRejection` 见下。生成器遇到无法输出的参数类型报 `ATRIUMAPI006`（错误级）而不是抛异常：源生成器抛异常只会得到一条 CS8785，端点静默不生成。
+
+**拒绝提交的例外**：事务化端点抛异常会回滚方法写过的一切。这对半成品订单是对的，对“被拒绝的登录”是错的——失败计数与由它导致的锁定是安全事实，回滚等于让攻击者每次失败后清空战场。`CommitOnRejection = true` 时，`AtriumHttpException`（<500）与授权拒绝会提交已记录的证据再抛出；服务端故障仍回滚，因为那不是应用选择的结局。判定规则收敛到 `AtriumUnitOfWorkRejection`，由过滤器与幂等 middleware 共用：边界可能被任何一方先开，规则不一致就会让同一份证据取决于谁在结算。
+
+**隔离级别默认 `Unspecified`**（`AtriumUnitOfWorkOptions`、`AtriumHttpApiOptions` 同此）。命名级别是要求而非提示，驱动不支持时直接拒绝开启事务：Microsoft.Data.Sqlite 在 QuickSql 走 immediate 路径时拒绝显式 `ReadCommitted`，先前每 SQLite 部署一个事务化端点就 500。默认让存储自己决定，宿主在确知数据库支持时再按端点或 `Atrium:HttpApi:IsolationLevel` 指定。
+
 ## 10. 本地队列、RabbitMQ 与 QuickJob
 
 ### 10.1 业务消息队列
@@ -941,6 +964,20 @@ URL 的查询串在写库前逐值过脱敏器（`?refreshToken=…` 变 `?refre
 - 缓存项具有明确 key、TTL、大小/容量限制和序列化契约；写入数据后按业务规则失效或版本化相关缓存。可增加防击穿/并发合并，但不得无限缓存用户/租户高基数字段。
 - 数据库仍是权威来源；缓存不可用时是回源、拒绝还是降级由具体用例明确，不能静默返回伪造默认值。
 - 缓存 provider 不隐式承担 SignalR backplane 语义；多实例实时推送需单独选择并验证 backplane，不因使用 QuickRedis 就默认认为其兼容。
+
+### 11.7 数据保留（已实现）
+
+只有三类数据会无上限生长：幂等记录、refresh token、审计日志。`IAtriumRetentionParticipant` 由约定扫描登记，`AtriumRetentionRunner` 一轮把每个参与者按 `BatchSize` 分批删到 `MaxBatchesPerRun` 上限；`AtriumRetentionService`（`BackgroundService`）按 `Atrium:Retention` 的节律跑，`Enabled = false` 时宿主可从自己的调度器调用 runner。
+
+一轮覆盖所有可达数据库：先共享库，再每个自带数据库的租户；每个目标新建作用域并在解析服务之前切换租户（连接在构建时挑选），删除在跨租户会话里进行——过期行属于所有租户，也属于任何一个都不合适，挂起过滤与写守卫并按 §8.3 的规则记一条警告。批次短于 `BatchSize` 即表示该表已删尽；被别的节点抢先删过会让批次“变短”，剩下的由下一轮取。
+
+三条不变量，都由用例固定：
+
+- 幂等记录只删 `Status = Completed` 的。进行中的行 `ExpiresAt` 是租约截止点，一个跑过租约的长请求不是过期数据，删掉它等于允许并发重复执行，而原请求再也存不下响应。
+- refresh token 在“失效 + 宽限期”之后才删，默认 14 天：被替换的旧令牌是重放即偷链的证据，证据要活过客户端真离线两周再回来的诚实场景。
+- 审计日志默认永不删除，`AuditLogRetention` 由人设定；一旦设定也只删本 `Application` 的行——多应用共用一张表是既有设计，谁都没权删邻居的审计史。删除按“子表先、根表后”放在同一事务里，中断的批次不会留下指向已消失根行的子记录。
+
+三个删除谓词各自的索引（`AtriumIdempotency.ExpiresAt`、`AtriumRefreshToken.ExpiresAt`、`AtriumAuditLog(Application, ExecutionTime)`）已写进实体：跨租户扫描用不上 `(TenantId, ExecutionTime)` 的前导列，没索引就是全表扫 + 排序，一轮最多 100 批。表还不存在（还没跑迁移）时参与者失败被记为错误、其余参与者照跑，下一轮再来。
 
 ## 12. 性能、可观测性与 .NET 11
 

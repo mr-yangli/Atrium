@@ -56,9 +56,14 @@ public sealed class AtriumPermissionCache(
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// The change is counted first, so a checker that answers from what it remembered resolves again even
+    /// while the removal below is still on its way.
+    /// </remarks>
     public async ValueTask InvalidateUserAsync(string userId, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(userId);
+        AtriumPermissionInvalidation.Invalidate();
 
         // Bump first, then delete. A decision still being computed for this subject writes under the epoch
         // it read, so the bump leaves that late write unreachable while the pattern keeps memory bounded.
@@ -71,6 +76,7 @@ public sealed class AtriumPermissionCache(
     /// <inheritdoc />
     public async ValueTask InvalidateTenantAsync(long? tenantId, CancellationToken cancellationToken)
     {
+        AtriumPermissionInvalidation.Invalidate();
         await BumpAsync(tenantId, cancellationToken).ConfigureAwait(false);
         await cache.RemoveByPatternAsync(
             AtriumCacheKey.Build(Area, Name, "*", TenantSegment(tenantId), "*"),
@@ -78,7 +84,11 @@ public sealed class AtriumPermissionCache(
     }
 
     /// <inheritdoc />
-    public ValueTask InvalidateAllAsync(CancellationToken cancellationToken) => cache.ClearAsync(cancellationToken);
+    public ValueTask InvalidateAllAsync(CancellationToken cancellationToken)
+    {
+        AtriumPermissionInvalidation.Invalidate();
+        return cache.ClearAsync(cancellationToken);
+    }
 
     async ValueTask BumpAsync(long? tenantId, CancellationToken cancellationToken)
         => await cache.HashIncrementAsync(EpochKey(tenantId), EpochField, 1, cancellationToken).ConfigureAwait(false);
@@ -96,12 +106,4 @@ public sealed class AtriumPermissionCache(
     static string UserSegment(string userId) => "u" + userId;
 
     static string? UserSegmentOrNull(string? userId) => userId is null ? null : UserSegment(userId);
-
-    string BuildKey(long? tenantId, string? userId)
-        => AtriumCacheKey.Build(
-            Area,
-            Name,
-            // Both dimensions are in the key so either one can be invalidated by pattern alone.
-            TenantSegment(tenantId),
-            UserSegment(userId ?? "anonymous"));
 }

@@ -8,6 +8,7 @@ namespace Atrium.AuditLogging;
 /// <summary>One completed operation, with the changes it produced linked by identifier.</summary>
 [Table("AtriumAuditLog")]
 [Index(nameof(TenantId), nameof(ExecutionTime))]
+[Index(nameof(Application), nameof(ExecutionTime))]
 [Index(nameof(ActorId))]
 [Index(nameof(CorrelationId))]
 public sealed class AtriumAuditLogRecord : ITenantEntity

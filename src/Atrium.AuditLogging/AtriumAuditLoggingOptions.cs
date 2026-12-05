@@ -163,6 +163,10 @@ public sealed class AtriumAuditLoggingOptions
     }
 
     /// <summary>Whether a name is treated as a credential and masked.</summary>
+    /// <remarks>
+    /// No lower-cased copy is made: this runs for every value that reaches an audit row, and an ordinal
+    /// ignore-case search answers the same question without an allocation per name.
+    /// </remarks>
     public bool IsSensitive(string propertyName)
     {
         foreach (var needle in SensitivePropertyNames)
@@ -181,10 +185,9 @@ public sealed class AtriumAuditLoggingOptions
             }
         }
 
-        var normalized = propertyName.ToLowerInvariant();
         foreach (var needle in BuiltinSensitiveNames)
         {
-            if (normalized.Contains(needle, StringComparison.Ordinal))
+            if (propertyName.Contains(needle, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
@@ -222,12 +225,14 @@ public sealed class AtriumAuditLoggingOptions
                 "Audit values must be capped between 16 and 1000 characters.");
         }
 
-        if (MaxResponseLength is < 16 or > 1_048_576)
+        // The stored column holds at most 5120 characters (see AtriumAuditLogRecord.ResponseBody), so a
+        // larger cap would be silently cut at the write and read as a setting that does more than it does.
+        if (MaxResponseLength is < 16 or > 5120)
         {
             throw new ArgumentOutOfRangeException(
                 nameof(MaxResponseLength),
                 MaxResponseLength,
-                "Audit responses must be capped between 16 characters and 1 MiB.");
+                "Audit responses must be capped between 16 characters and 5120, the width of the stored column.");
         }
 
         if (MaxExceptionMessageLength is < 16 or > 8192)

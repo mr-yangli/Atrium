@@ -107,6 +107,29 @@ public sealed class AtriumPayloadProtectionTests
     }
 
     [Fact]
+    public async Task ProtectedEndpoint_UsesTheRegisteredClockForRequestAndResponse()
+    {
+        var clock = new TestTimeProvider(new DateTimeOffset(2035, 1, 2, 3, 4, 5, TimeSpan.Zero));
+        await using var application = await StartApplicationAsync(timeProvider: clock);
+        using var client = CreateClient(application);
+        var path = "/api/protected";
+        var envelope = CreateEnvelope(
+            path,
+            new ProtectedRequest("Ada"),
+            clock.GetUtcNow().ToUnixTimeSeconds());
+
+        using var request = CreateRequest(path, envelope);
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var encrypted = await JsonSerializer.DeserializeAsync<AtriumPayloadProtectionEnvelope>(
+            await response.Content.ReadAsStreamAsync(),
+            JsonOptions);
+        Assert.NotNull(encrypted);
+        Assert.Equal(clock.GetUtcNow().ToUnixTimeSeconds(), encrypted.IssuedAt);
+    }
+
+    [Fact]
     public async Task ProtectedEndpoint_RejectsRequestsAboveConfiguredWireLimit()
     {
         await using var application = await StartApplicationAsync(maxPayloadBytes: 64);
@@ -212,10 +235,12 @@ public sealed class AtriumPayloadProtectionTests
 
     private static async Task<WebApplication> StartApplicationAsync(
         int maxPayloadBytes = 1024 * 1024,
-        IAtriumPayloadReplayStore? replayStore = null)
+        IAtriumPayloadReplayStore? replayStore = null,
+        TimeProvider? timeProvider = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddSingleton(timeProvider ?? TimeProvider.System);
         builder.Services.AddAtriumValidation();
         builder.Services.AddExceptionHandler<AtriumExceptionHandler>();
         builder.Services.AddAtriumPayloadProtection(options => options.MaxPayloadBytes = maxPayloadBytes);

@@ -33,6 +33,11 @@ public sealed class AtriumCacheSingleFlight
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
         ArgumentNullException.ThrowIfNull(factory);
 
+        if (_producers.TryGetValue(token, out var existing))
+        {
+            return await ((Task<T>)existing).WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         var producer = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
         var current = _producers.GetOrAdd(token, producer.Task);
         if (!ReferenceEquals(current, producer.Task))

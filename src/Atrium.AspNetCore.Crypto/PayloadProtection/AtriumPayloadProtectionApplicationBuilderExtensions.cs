@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 
 namespace Atrium.AspNetCore.Crypto;
 
@@ -17,9 +16,25 @@ public static class AtriumPayloadProtectionApplicationBuilderExtensions
     public static IApplicationBuilder UseAtriumPayloadProtection(this IApplicationBuilder application)
     {
         ArgumentNullException.ThrowIfNull(application);
-        application.ApplicationServices.GetRequiredService<IAtriumPayloadKeyProvider>();
-        application.ApplicationServices.GetRequiredService<IAtriumPayloadReplayStore>();
-        application.ApplicationServices.GetRequiredService<IOptions<AtriumPayloadProtectionOptions>>();
+
+        // Existence, not resolution: a replay store is normally scoped, and resolving one from the root
+        // provider either fails under scope validation or captures it for the lifetime of the process. The
+        // middleware takes its dependencies from each request scope, which is where they belong.
+        var registered = application.ApplicationServices.GetRequiredService<IServiceProviderIsService>();
+        foreach (var service in new[]
+                 {
+                     typeof(IAtriumPayloadKeyProvider),
+                     typeof(IAtriumPayloadReplayStore),
+                     typeof(Microsoft.Extensions.Options.IOptions<AtriumPayloadProtectionOptions>),
+                 })
+        {
+            if (!registered.IsService(service))
+            {
+                throw new InvalidOperationException(
+                    $"Payload protection needs {service.Name} to be registered. Call AddAtriumPayloadProtection first.");
+            }
+        }
+
         return application.UseMiddleware<AtriumPayloadProtectionMiddleware>();
     }
 }

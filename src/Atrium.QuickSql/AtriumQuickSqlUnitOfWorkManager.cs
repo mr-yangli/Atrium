@@ -20,6 +20,7 @@ internal sealed class AtriumQuickSqlUnitOfWorkManager(
     QuickSqlOrm orm,
     ILogger<AtriumQuickSqlUnitOfWork>? logger) : IAtriumUnitOfWorkManager
 {
+
     AtriumQuickSqlUnitOfWork? _current;
     bool _begun;
 
@@ -28,6 +29,13 @@ internal sealed class AtriumQuickSqlUnitOfWorkManager(
 
     /// <inheritdoc />
     public IAtriumUnitOfWork Begin(AtriumUnitOfWorkOptions? options = null)
+        // The adapter opens synchronously, so a completed ValueTask hands back its result without blocking.
+        => BeginAsync(options).GetAwaiter().GetResult();
+
+    /// <inheritdoc />
+    public ValueTask<IAtriumUnitOfWork> BeginAsync(
+        AtriumUnitOfWorkOptions? options = null,
+        CancellationToken cancellationToken = default)
     {
         // One unit of work per scope, for the scope's whole lifetime: a second one would need the first
         // transaction's connection, and QuickSql pins a connection to a unit of work until it ends.
@@ -37,35 +45,28 @@ internal sealed class AtriumQuickSqlUnitOfWorkManager(
                 "This scope has already hosted a unit of work. Create a new scope for an independent transaction.");
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         options ??= new AtriumUnitOfWorkOptions();
-        _begun = true;
 
-        var transaction = options.IsTransactional
-            ? BeginInCleanFlow(options.IsolationLevel)
-            : null;
-
-        _current = new AtriumQuickSqlUnitOfWork(options, transaction, OnCompleted, LogPostCommitFailure);
-        return _current;
+        return BeginPinnedAsync(options);
     }
 
-    IQuickSqlTransaction BeginInCleanFlow(IsolationLevel isolationLevel)
+    // Async for the execution-context boundary alone; the body is synchronous, hence the completed task.
+    async ValueTask<IAtriumUnitOfWork> BeginPinnedAsync(AtriumUnitOfWorkOptions options)
     {
-        // QuickSql's ambient transaction slot is an AsyncLocal, and an AsyncLocal written by a synchronous
-        // callee stays in the caller's frame — ExecutionContext.SuppressFlow does not stop that, it only
-        // stops contexts from being carried into new tasks. So beginning here, in this frame, would leave
-        // the finished transaction visible to the next scope's ORM and QuickSql would refuse it as
-        // "belongs to another orm instance". One work item away, the write cannot come back.
-        // Statements still join the transaction through the session pin on this scoped ORM instance.
-        try
+        IQuickSqlTransaction? transaction = null;
+        if (options.IsTransactional)
         {
-            return Task.Run(() => orm.BeginSessionTransaction(isolationLevel)).GetAwaiter().GetResult();
+            // Still inside this async method, so the ambient slot it writes dies with the method's context.
+            // Statements join the transaction through the session pin on this scoped ORM instance.
+            transaction = orm.BeginSessionTransaction(options.IsolationLevel);
         }
-        catch (Exception exception)
-        {
-            // Keep the original failure type; a migration or request must see QuickSql's own message.
-            ExceptionDispatchInfo.Capture(exception).Throw();
-            throw;
-        }
+
+        await Task.CompletedTask.ConfigureAwait(false);
+
+        _begun = true;
+        _current = new AtriumQuickSqlUnitOfWork(options, transaction, OnCompleted, LogPostCommitFailure);
+        return _current;
     }
 
     void LogPostCommitFailure(Exception exception)

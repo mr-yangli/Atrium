@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Atrium.AspNetCore.Http;
 using Atrium.AspNetCore.HttpApi;
 
@@ -33,6 +34,8 @@ public static class AtriumRateLimitingServiceCollectionExtensions
             options.OnRejected = WriteRateLimitResponseAsync;
         });
 
+        // Tells the pipeline this host opted in, which the limiter's own registrations cannot express.
+        services.TryAddSingleton<AtriumRateLimitingAnchor>();
         return services;
     }
 

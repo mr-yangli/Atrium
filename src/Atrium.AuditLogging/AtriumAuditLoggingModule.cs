@@ -22,7 +22,7 @@ public sealed class AtriumAuditLoggingModule : AtriumModule
     public override void ConfigureServices(AtriumModuleContext context)
     {
         var services = context.Services;
-        services.AddOptions<AtriumAuditLoggingOptions>()
+        context.Bind<AtriumAuditLoggingOptions>()
             .Validate(
                 static options =>
                 {

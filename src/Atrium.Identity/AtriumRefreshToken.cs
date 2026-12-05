@@ -12,6 +12,7 @@ namespace Atrium.Identity;
 [Index(nameof(TokenHash), IsUnique = true)]
 [Index(nameof(OwnerKey), nameof(UserId))]
 [Index(nameof(FamilyId))]
+[Index(nameof(ExpiresAt))]
 public sealed class AtriumRefreshToken : ITenantEntity
 {
     /// <summary>QuickId assigned identifier.</summary>

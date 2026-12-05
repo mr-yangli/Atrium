@@ -13,12 +13,19 @@ public interface IAtriumDomainEventHandler
     ValueTask HandleAsync(object eventData, CancellationToken cancellationToken);
 }
 
-/// <summary>Handles one domain event type.</summary>
-/// <typeparam name="TEvent">Event handled.</typeparam>
+/// <summary>Handles one domain event type and the types that derive from it.</summary>
+/// <typeparam name="TEvent">Event handled, including every type that derives from it.</typeparam>
 /// <remarks>
+/// <para>
 /// A pre-commit handler runs inside the unit of work, so its own writes commit or roll back with the
 /// originating change. It must not perform irreversible external work: a later rollback would leave that
 /// effect behind.
+/// </para>
+/// <para>
+/// The contract is contravariant and dispatch honors it: a handler of <typeparamref name="TEvent"/> also
+/// receives an event of a derived type, and a handler of an interface receives every event that implements
+/// it, each once per event.
+/// </para>
 /// </remarks>
 [AtriumCollectionContract(ServiceLifetime.Scoped)]
 public interface IAtriumDomainEventHandler<in TEvent> : IAtriumDomainEventHandler

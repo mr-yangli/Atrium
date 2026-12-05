@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Atrium.AspNetCore.Scalar.DependencyInjection;
 
@@ -10,6 +11,10 @@ public static class AtriumOpenApiServiceCollectionExtensions
     /// Registers ASP.NET Core OpenAPI generation. Endpoints from all mapped modules are included
     /// in the same document unless a document group filters them.
     /// </summary>
+    /// <remarks>
+    /// Idempotent: <see cref="AtriumAspNetCoreScalarModule"/> calls it, and a host that already registered
+    /// the document keeps the one it configured.
+    /// </remarks>
     /// <param name="services">The service collection to update.</param>
     /// <param name="documentName">The named OpenAPI document to generate.</param>
     /// <param name="configure">Optional ASP.NET Core OpenAPI document configuration.</param>
@@ -22,6 +27,12 @@ public static class AtriumOpenApiServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(documentName);
 
+        if (services.Any(static descriptor => descriptor.ServiceType == typeof(AtriumOpenApiAnchor)))
+        {
+            return services;
+        }
+
+        services.AddSingleton(new AtriumOpenApiAnchor(documentName));
         services.AddOpenApi(documentName, configure ?? (static _ => { }));
         return services;
     }
@@ -32,7 +43,7 @@ public static class AtriumOpenApiServiceCollectionExtensions
     /// </summary>
     /// <typeparam name="TTransformer">The module's OpenAPI document transformer.</typeparam>
     /// <param name="services">The service collection to update.</param>
-    /// <param name="documentName">The document name to which the transformer applies.</param>
+    /// <param name="documentName">The OpenAPI document name to which the transformer applies.</param>
     /// <returns>The same service collection for chaining.</returns>
     public static IServiceCollection AddAtriumOpenApiDocumentTransformer<TTransformer>(
         this IServiceCollection services,

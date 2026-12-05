@@ -10,8 +10,17 @@ namespace Atrium.Settings.QuickSql;
 /// share one table and one index instead of three lookup paths that can drift apart.
 /// </summary>
 [AtriumRegisterServices(ServiceLifetime.Scoped, Services = [typeof(IAtriumSettingStore)])]
-public sealed class AtriumQuickSqlSettingStore(QuickSqlOrm orm, IAtriumIdGenerator ids) : IAtriumSettingStore
+public sealed class AtriumQuickSqlSettingStore(
+    QuickSqlOrm orm,
+    IAtriumIdGenerator ids,
+    TimeProvider timeProvider) : IAtriumSettingStore
 {
+    /// <summary>Creates a store using the system clock.</summary>
+    public AtriumQuickSqlSettingStore(QuickSqlOrm orm, IAtriumIdGenerator ids)
+        : this(orm, ids, TimeProvider.System)
+    {
+    }
+
     /// <summary>Reads one override at the exact owner level, because falling back here would erase the difference between 'the tenant never chose a value' and 'the tenant chose the default', which is the only way a delete can restore the level above.</summary>
     public async ValueTask<string?> GetAsync(
         string name,
@@ -69,7 +78,7 @@ public sealed class AtriumQuickSqlSettingStore(QuickSqlOrm orm, IAtriumIdGenerat
             .Where(record => record.Name == name && record.OwnerKey == owner)
             .FirstOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
-        var now = DateTime.UtcNow;
+        var now = timeProvider.GetUtcNow().UtcDateTime;
 
         if (existing is null)
         {

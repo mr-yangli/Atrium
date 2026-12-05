@@ -1,3 +1,7 @@
+using Atrium.Conventions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
 namespace Atrium.Modularity;
 
 /// <summary>
@@ -55,6 +59,8 @@ public sealed class AtriumApplication : IAsyncDisposable
                 module => module.OnPostApplicationInitializationAsync(context, cancellationToken),
                 "post-initialization",
                 cancellationToken).ConfigureAwait(false);
+
+            LogComposition();
         }
         finally
         {
@@ -112,6 +118,30 @@ public sealed class AtriumApplication : IAsyncDisposable
 
     /// <summary>Shuts the application down if it was never shut down explicitly.</summary>
     public ValueTask DisposeAsync() => ShutdownAsync();
+
+    /// <summary>
+    /// Names the composition once at startup. "Which modules are actually in, and in what order" is then
+    /// answerable from a debug log instead of a debugger, which is what §3.1 of the design asks of a host
+    /// that must validate its module graph before serving.
+    /// </summary>
+    void LogComposition()
+    {
+        // Optional on purpose: a tool that composes modules over a bare container has no logging pipeline.
+        var logger = _services.GetService<ILoggerFactory>()?.CreateLogger<AtriumApplication>();
+        if (logger is null || !logger.IsEnabled(LogLevel.Debug))
+        {
+            return;
+        }
+
+        var registered = _services.GetService<AtriumConventionReport>()?.Registrations.Count ?? 0;
+        logger.LogDebug(
+            "Atrium application '{Root}' initialized {ModuleCount} module(s) in order: {Modules}. " +
+            "The convention scan registered {Registered} service(s).",
+            StartupModuleType.FullName,
+            _modules.Count,
+            string.Join(" -> ", _modules.Select(static module => module.GetType().Name)),
+            registered);
+    }
 
     async ValueTask InvokeLifecycleAsync(
         Func<AtriumModule, ValueTask> callback,

@@ -15,8 +15,20 @@ public sealed class AtriumPayloadProtectionMiddleware(
     IAtriumPayloadKeyProvider keyProvider,
     IAtriumPayloadReplayStore replayStore,
     IOptions<AtriumPayloadProtectionOptions> options,
-    ILogger<AtriumPayloadProtectionMiddleware> logger)
+    ILogger<AtriumPayloadProtectionMiddleware> logger,
+    TimeProvider timeProvider)
 {
+    /// <summary>Creates the middleware using the system clock.</summary>
+    public AtriumPayloadProtectionMiddleware(
+        RequestDelegate next,
+        IAtriumPayloadKeyProvider keyProvider,
+        IAtriumPayloadReplayStore replayStore,
+        IOptions<AtriumPayloadProtectionOptions> options,
+        ILogger<AtriumPayloadProtectionMiddleware> logger)
+        : this(next, keyProvider, replayStore, options, logger, TimeProvider.System)
+    {
+    }
+
     private static readonly JsonSerializerOptions SerializerOptions = new(JsonSerializerDefaults.Web)
     {
         MaxDepth = 8
@@ -101,7 +113,7 @@ public sealed class AtriumPayloadProtectionMiddleware(
                 return;
             }
 
-            var now = DateTimeOffset.UtcNow;
+            var now = timeProvider.GetUtcNow();
             var nowSeconds = now.ToUnixTimeSeconds();
             var allowedSkewSeconds = (long)Math.Ceiling(settings.AllowedClockSkew.TotalSeconds);
             if (envelope.IssuedAt < nowSeconds - allowedSkewSeconds
@@ -333,7 +345,7 @@ public sealed class AtriumPayloadProtectionMiddleware(
             var responseNonce = RandomNumberGenerator.GetBytes(AtriumPayloadProtectionProtocol.NonceSize);
             var ciphertext = new byte[plaintextLength];
             var tag = new byte[AtriumPayloadProtectionProtocol.TagSize];
-            var issuedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var issuedAt = timeProvider.GetUtcNow().ToUnixTimeSeconds();
             var associatedData = AtriumPayloadProtectionProtocol.CreateAssociatedData(
                 isResponse: true,
                 context.Request.Method,

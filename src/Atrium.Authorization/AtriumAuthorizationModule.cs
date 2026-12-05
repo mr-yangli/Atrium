@@ -9,12 +9,12 @@ namespace Atrium.Authorization;
 
 /// <summary>
 /// Registers permission definitions, the checker, grant providers, resource authorization, and the
-/// execution scope.
+/// bare-name policy provider.
 /// </summary>
 /// <remarks>
 /// Grant providers need an <see cref="IPermissionGrantStore"/>; until the identity layer registers one, the
-/// default store returns nothing and every permission check denies. Policy provider registration is a
-/// separate, deliberate step through <see cref="AtriumAuthorizationServiceCollectionExtensions"/>.
+/// default store returns nothing and every permission check denies. The permission cache lifetime is read
+/// from <c>Atrium:Authorization</c>.
 /// </remarks>
 [DependsOn(
     typeof(AtriumAuthorizationAbstractionsModule),
@@ -27,7 +27,7 @@ public sealed class AtriumAuthorizationModule : AtriumModule
     public override void ConfigureServices(AtriumModuleContext context)
     {
         var services = context.Services;
-        services.AddOptions<AtriumAuthorizationOptions>()
+        context.Bind<AtriumAuthorizationOptions>()
             .Validate(
                 static options =>
                 {
@@ -50,5 +50,12 @@ public sealed class AtriumAuthorizationModule : AtriumModule
         services.TryAddSingleton<IAtriumPermissionCacheInvalidator>(
             static provider => provider.GetRequiredService<AtriumPermissionCache>());
         services.TryAddScoped<IPermissionGrantStore, EmptyPermissionGrantStore>();
+
+        // A bare permission name must resolve to a policy without the host remembering one more line, so
+        // the authorization pipeline is wired here rather than left to a call that can be forgotten. The
+        // core registration is used because this package must also compose in a host without the ASP.NET
+        // Core shared framework; a web host adds the middleware pieces itself.
+        services.AddAuthorizationCore();
+        services.AddAtriumPermissionPolicies();
     }
 }

@@ -7,9 +7,17 @@ namespace Atrium.Authorization;
 /// Resolves what the ambient subject may do, combining the defined catalog with the registered providers.
 /// </summary>
 /// <remarks>
+/// <para>
 /// An unknown permission name is not granted. Failing closed keeps a typo in a policy from turning into
 /// access, and <see cref="IPermissionDefinitionManager.Require"/> is available when a host wants the
 /// mistake to be loud instead.
+/// </para>
+/// <para>
+/// The checker is scoped and remembers the resolved set for its scope, so repeated questions in one request
+/// cost one cache lookup instead of two per question. The memory is keyed on
+/// <see cref="AtriumPermissionInvalidation"/>, which every invalidator counts, so a grant change anywhere
+/// makes the next question resolve again.
+/// </para>
 /// </remarks>
 public sealed class AtriumPermissionChecker(
     IPermissionDefinitionManager definitions,
@@ -73,13 +81,28 @@ public sealed class AtriumPermissionChecker(
     {
         var userId = currentUser.IsAuthenticated ? currentUser.Id : null;
         var tenantId = currentTenant.Id;
+
+        // One request asks several questions (the endpoint policy, then a check inside the service), and
+        // each one used to cost two cache round trips. The answer is therefore kept for the scope, keyed on
+        // the invalidation count: a grant written during the request, by this scope or any other, makes the
+        // very next question resolve again instead of repeating the old answer. The count is read before
+        // the answer exists, so a change that lands while it is being computed is caught by the next one.
+        var mark = AtriumPermissionInvalidation.Current;
+        if (_remembered is not null
+            && _rememberedMark == mark
+            && _rememberedTenantId == tenantId
+            && string.Equals(_rememberedUserId, userId, StringComparison.Ordinal))
+        {
+            return _remembered;
+        }
+
         // The epoch is read once and reused for the write below, so a revocation that lands while this
         // evaluation is running cannot be undone by the answer that was computed against the old state.
         var epoch = await cache.GetEpochAsync(tenantId, cancellationToken).ConfigureAwait(false);
         var cached = await cache.GetAsync(tenantId, userId, epoch, cancellationToken).ConfigureAwait(false);
         if (cached is not null)
         {
-            return cached;
+            return Remember(cached, tenantId, userId, mark);
         }
 
         // The whole defined catalog is evaluated once per subject so the cached answer does not depend
@@ -126,6 +149,21 @@ public sealed class AtriumPermissionChecker(
         }
 
         await cache.SetAsync(tenantId, userId, epoch, granted, cancellationToken).ConfigureAwait(false);
+        return Remember(granted, tenantId, userId, mark);
+    }
+
+    HashSet<string> Remember(HashSet<string> granted, long? tenantId, string? userId, long mark)
+    {
+        _remembered = granted;
+        _rememberedTenantId = tenantId;
+        _rememberedUserId = userId;
+        _rememberedMark = mark;
         return granted;
     }
+
+    // The set is shared with the cache and must stay read-only, which is the contract of IAtriumPermissionCache.
+    HashSet<string>? _remembered;
+    long? _rememberedTenantId;
+    string? _rememberedUserId;
+    long _rememberedMark = -1;
 }
