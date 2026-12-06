@@ -61,8 +61,8 @@
 - [x] 保留清理每种数据单独可关（可空时长），并登记框架占位（`TryAddFrameworkDefault`/`ReplaceFrameworkDefault`）让模块只替换自己的默认（见 §3.4、§11.7）。
 - [x] 审查组三（validation / object-mapping / data / generators / conventions）已跑完并落地两条高危：约定扫描不再因 `[AtriumRegisterServices]` 放开契约发现（`IDisposable`、经基类的 `IHostedService` 不再被发成服务）、mapper 注册类型与方法按程序集命名（跨模块 CS0121 不可能发生）；另加两条：基类接口不提升、类生命周期与集合契约冲突时组合期抛错。
 - [x] 审查组三中等项落地：`AtriumValidationService<T>` 现按类型祖先链收集校验器（`IAtriumValidator<in T>` 的逆变过去不被容器兑现，基类校验器静默不跑）、基接口上声明的 `[AtriumRoute]` 端点不再被静默跳过（连继承的授权一起取）、`ATRIUMMAP001` 降为 warning 并给出登记办法、`IsVisibleToClients` 删除（无消费者的开关是假边界）。
-- [ ] 仍开：路由/查询**标量参数**上的 DataAnnotations 仍不生效（校验器只反射值的类型），要让 `[Range]` 之类生效需生成器重建属性实例；跨程序集重复 mapper 只能在组合期发现（Roslyn 每个编译只看见自己的语法树）。
-- [ ] 审查组三**驳回**的说法（已实测）：继承属性的 `[Required]` 确实会被校验；`CancellationToken` 没有被误绑定；软删除同时改写入路径不只是读；重复设置名确实启动即失败。
+- [ ] 跨程序集重复 mapper 只能在组合期发现（Roslyn 每个编译只看得见自己的语法树，编译期无从比对）：这是工具链边界，不是漏实现；`ATRIUMMAP002` 覆盖同编译内的重复。
+已实测驳回的审查说法（不是待办，留此免得有人照“修”）：继承属性的 `[Required]` 确实会被校验；`CancellationToken` 没有被误绑定；软删除同时改写入路径而不只是读；重复设置名确实启动即失败；端点确实把 `RequestAborted` 传给了服务方法；仓内不存在 `[AtriumDomainEventHandler(Order=n)]` 这颗特性。
 - [x] 管线覆盖 §6.2 全部步骤，除请求上限——**决定不做中间件**：413 由传输层先于管线抛出，再包一层会与 Kestrel 配置互斥；端点级例外走 `[RequestSizeLimit]`/`[DisableRequestSizeLimit]`（见 §6.2.1）。
 - [x] 审查组三剩余项：标量参数上的 DataAnnotations 现在真的生效（生成器重建属性实例 + `AtriumValueValidator`）、逆变校验器按类型祖先链收集、基接口路由可生成且不再误报、`ATRIUMMAP001` 降为 warning、`IsVisibleToClients` 删除。
 
@@ -79,5 +79,6 @@
 
 - [ ] 为 API、QuickSql UoW、事件/队列和对象存储建立可重复基准与性能预算。
 - [ ] 验证 .NET 11 JIT 基线行为。trimming/AOT 兼容性属**预留 profile**，启用时再连同清单生成器、聚合入口与 publish 冒烟一起落地（§12.2）。
-- [ ] 增加可运行的 quick-start 示例和模块开发指南。
-- [ ] 完善配置参考、升级/迁移说明和可观测性文档。
+- [x] 可运行的 quick-start 示例：`src/Atrium.Sample`（无需数据库/Redis/JWT 密钥，`dotnet run` 即起，含端点试用与说明）。
+- [ ] 模块开发指南（新增一个业务模块该写哪些文件、如何声明模块与种子/迁移）。
+- [ ] 完善配置参考（`Atrium:*` 全节对照表）、升级/迁移说明和可观测性文档。
