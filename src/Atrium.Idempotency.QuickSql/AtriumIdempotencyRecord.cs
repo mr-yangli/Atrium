@@ -13,9 +13,17 @@ public sealed class AtriumIdempotencyRecord : IEntity<string>
     internal const int InProgress = 1;
     internal const int Completed = 2;
 
-    /// <summary>Stable hash of partition, operation and idempotency key.</summary>
+    /// <summary>
+    /// Stable hash of partition, operation and idempotency key.
+    /// </summary>
+    /// <remarks>
+    /// The width is repeated on <c>QuickColumn</c> because that is what the primary-key DDL path reads:
+    /// <c>[MaxLength]</c> alone produced a TEXT key, which MySQL refuses outright — the table could not be
+    /// created there at all. Live-tested on MySQL on 2026-12-07.
+    /// </remarks>
     [Key]
     [MaxLength(64)]
+    [QuickColumn(Length = 64)]
     public string Id { get; set; } = string.Empty;
 
     /// <summary>Hex SHA-256 of the request fingerprint.</summary>

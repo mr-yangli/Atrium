@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 using Atrium.Data;
+using QuickSql.Metadata;
 
 namespace Atrium.QuickSql;
 
@@ -8,9 +9,16 @@ namespace Atrium.QuickSql;
 [Table("AtriumDataSeedVersion")]
 public sealed class AtriumDataSeedVersion : Atrium.Data.IEntity<string>
 {
-    /// <summary>Hash of the contributor name and version.</summary>
+    /// <summary>
+    /// Hash of the contributor name and version.
+    /// </summary>
+    /// <remarks>
+    /// <c>QuickColumn(Length)</c> repeats the width because that is the layer the key DDL path reads; the
+    /// annotation alone gave MySQL a TEXT primary key, which it rejects.
+    /// </remarks>
     [Key]
     [MaxLength(64)]
+    [QuickColumn(Length = 64)]
     public string Id { get; set; } = string.Empty;
 
     /// <summary>

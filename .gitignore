@@ -8,3 +8,5 @@ TestResults/
 .build/
 // dotnet pack 的输出目录
 artifacts/
+// 活靶连接串含本机凭据，绝不入库
+*.connection.local.txt

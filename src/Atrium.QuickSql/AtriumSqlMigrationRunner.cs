@@ -97,7 +97,13 @@ public sealed class AtriumSqlMigrationRunner(
     {
         var started = timeProvider.GetUtcNow();
         using var transaction = orm.BeginTransaction();
-        await orm.Ado.ExecuteNonQueryAsync(migration.Sql, null, cancellationToken).ConfigureAwait(false);
+
+        // One statement per command: some servers run only the first statement of a batched command, which
+        // would record a migration as applied while half of its work never happened. See AtriumSqlScript.
+        foreach (var statement in AtriumSqlScript.SplitStatements(migration.Sql))
+        {
+            await orm.Ado.ExecuteNonQueryAsync(statement, null, cancellationToken).ConfigureAwait(false);
+        }
         await orm.Insert(new AtriumSqlMigrationRun
         {
             Id = Key(contributor, migration.Version),

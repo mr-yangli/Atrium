@@ -51,6 +51,18 @@
   <ItemGroup>
     <!-- Tenant isolation has to be proven against a live database, not a mock of the ORM. -->
     <PackageReference Include="QuickSql.Providers.Sqlite" Version="11.0.0" />
+    <PackageReference Include="QuickSql.Providers.PostgreSql" Version="11.0.0" />
+    <PackageReference Include="QuickSql.Providers.MySql" Version="11.0.0" />
+    <PackageReference Include="QuickSql.Providers.Xugu" Version="11.0.0" />
+    <PackageReference Include="QuickSql.Providers.OceanBase" Version="11.0.0" />
+    <!-- QuickSql loads drivers by assembly name at run time, so the ADO assemblies must be in the output;
+         the vendor DLL goes under drivers/. Same versions the QuickSql test book pins, so a difference seen
+         here is Atrium’s behaviour rather than a driver mismatch. -->
+    <PackageReference Include="Npgsql" Version="10.0.3" />
+    <PackageReference Include="MySqlConnector" Version="3.0.0" />
+    <None Include="..\..\..\sql\src\QuickSql.Providers.Xugu\Driver\XuguClient.dll"
+          Link="drivers\XuguClient.dll" CopyToOutputDirectory="PreserveNewest"
+          Condition="Exists('..\..\..\sql\src\QuickSql.Providers.Xugu\Driver\XuguClient.dll')" />
     <PackageReference Include="QuickId" Version="11.0.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
     <PackageReference Include="QuickSql.Generators" Version="11.0.0" />

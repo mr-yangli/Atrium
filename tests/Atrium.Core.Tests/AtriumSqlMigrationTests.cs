@@ -142,6 +142,30 @@ public sealed class AtriumSqlMigrationTests : IDisposable
     }
 
     [Fact]
+    public void ScriptsAreSplitIntoStatements()
+    {
+        // A batched command is not portable: some servers run only the first statement, which would record a
+        // migration as applied while half of it never ran. The splitter has to keep semicolons that are part
+        // of the text, not separators.
+        Assert.Equal(
+            ["SELECT 1", "SELECT 2"],
+            AtriumSqlScript.SplitStatements("SELECT 1; SELECT 2;"));
+        Assert.Equal(
+            ["INSERT INTO T (Note) VALUES ('a;b')"],
+            AtriumSqlScript.SplitStatements("INSERT INTO T (Note) VALUES ('a;b');"));
+        // A line comment is stripped, and its semicolon must not end the statement early.
+        Assert.Equal(
+            ["SELECT 1", "SELECT 2"],
+            AtriumSqlScript.SplitStatements("SELECT 1 -- trailing; comment\n; SELECT 2"));
+        // A block comment is dropped on the way out: the server does not need it, and a semicolon
+        // inside one must not split the statement.
+        Assert.Equal(
+            ["SELECT  1"],
+            AtriumSqlScript.SplitStatements("SELECT /* a; b */ 1;"));
+        Assert.Equal([], AtriumSqlScript.SplitStatements("  ;  ;\n"));
+    }
+
+    [Fact]
     public void ChecksumIgnoresLineEndingDifferences()
     {
         var unix = "CREATE TABLE T (Id INTEGER);\n";

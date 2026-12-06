@@ -61,6 +61,11 @@
 - [x] 保留清理每种数据单独可关（可空时长），并登记框架占位（`TryAddFrameworkDefault`/`ReplaceFrameworkDefault`）让模块只替换自己的默认（见 §3.4、§11.7）。
 - [x] 审查组三（validation / object-mapping / data / generators / conventions）已跑完并落地两条高危：约定扫描不再因 `[AtriumRegisterServices]` 放开契约发现（`IDisposable`、经基类的 `IHostedService` 不再被发成服务）、mapper 注册类型与方法按程序集命名（跨模块 CS0121 不可能发生）；另加两条：基类接口不提升、类生命周期与集合契约冲突时组合期抛错。
 - [x] 审查组三中等项落地：`AtriumValidationService<T>` 现按类型祖先链收集校验器（`IAtriumValidator<in T>` 的逆变过去不被容器兑现，基类校验器静默不跑）、基接口上声明的 `[AtriumRoute]` 端点不再被静默跳过（连继承的授权一起取）、`ATRIUMMAP001` 降为 warning 并给出登记办法、`IsVisibleToClients` 删除（无消费者的开关是假边界）。
+- [x] 跨 Provider 活靶接入：`tests/Atrium.Core.Tests/LiveDbTargets.cs`，默认关（`ATRIUM_LIVE_DB=1` 才跑）。连接串按 环境变量 → 本仓 `atrium-test.<p>.connection.local.txt` → 兄弟仓 `../sql/quicksql-test.<p>.connection.local.txt` 取，不把凭据复制进第二个仓；只用自建的 `atrium_it` 库，建不了就跳过。首轮 2026-12-07 实跑 PG / MySQL / 虚谷（OceanBase 当时未启动）。
+- [ ] **高危，影响已发布的 1.0.0（MySQL）**：`AtriumPermissionGrant` 的四列唯一索引名 `IX_AtriumPermissionGrant_OwnerKey_ProviderName_ResourceId_PermissionName` 长 71 字符，超 MySQL 标识符 64 上限，**结构同步建到该索引就被库拒绝** —— 等于 Atrium.Identity 在 MySQL 上建不出这张表。QuickSql 的 `[Index]` 不能自定义名，fluent 侧 `HasIndex(name, unique, members)` 可以 → 修法：把超长索引迁到 fluent 契约给短名（或上游对超长名截断+哈希）；其余 `[Index]` 组合按同一口径排查。
+- [ ] **待复现，勿当既成事实引用（PostgreSQL）**：活靶上建表 DDL 用的是带引号保留大小写的标识符，而 `orm.Delete<T>()` 生成的 DML 表名没加引号，被 PG 折叠成小写后报 `relation "atriumidempotency" does not exist`。先确认是 QuickSql 引号策略不一致还是本仓声明路径差异，再决定写进哪边文档。
+- [ ] MySQL 的 DDL 隐式提交到底留什么半份，还没有事实用例；等索引那条修完补一条实测记录（§5.4 目前只写明机制与后果）。
+- [x] 活靶顺带修掉的两条：字符串主键只写 `[MaxLength]` 时 MySQL 收到 `Id TEXT NOT NULL` 主键并拒建（改为同时声明 `[QuickColumn(Length = 64)]`，影响 `AtriumSqlMigration` / `AtriumIdempotency` / `AtriumDataSeedVersion`）；迁移脚本改为**按语句分发**（虚谷上 `INSERT …; INSERT …` 只执行了第一条，见 `AtriumSqlScript` 与其用例）。
 - [ ] 跨程序集重复 mapper 只能在组合期发现（Roslyn 每个编译只看得见自己的语法树，编译期无从比对）：这是工具链边界，不是漏实现；`ATRIUMMAP002` 覆盖同编译内的重复。
 已实测驳回的审查说法（不是待办，留此免得有人照“修”）：继承属性的 `[Required]` 确实会被校验；`CancellationToken` 没有被误绑定；软删除同时改写入路径而不只是读；重复设置名确实启动即失败；端点确实把 `RequestAborted` 传给了服务方法；仓内不存在 `[AtriumDomainEventHandler(Order=n)]` 这颗特性。
 - [x] 管线覆盖 §6.2 全部步骤，除请求上限——**决定不做中间件**：413 由传输层先于管线抛出，再包一层会与 Kestrel 配置互斥；端点级例外走 `[RequestSizeLimit]`/`[DisableRequestSizeLimit]`（见 §6.2.1）。

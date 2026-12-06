@@ -33,6 +33,14 @@ dotnet build Atrium.slnx -c Release && ./tests/Atrium.Core.Tests/bin/Release/net
 
 ## 过滤器要写全名
 
+## 跨 Provider 活靶（默认关）
+
+`AtriumLiveDbTests` 只在 `ATRIUM_LIVE_DB=1` 时参与运行；连接串按"环境变量 `ATRIUM_<PROVIDER>_CONNECTION` → 本仓根 `atrium-test.<provider>.connection.local.txt` → 兄弟仓 `../sql/quicksql-test.<provider>.connection.local.txt`"顺序取，`*.connection.local.txt` 已在 `.gitignore` 里。测试只用独立的 `atrium_it` 库（自己 `CREATE DATABASE`，无权限则跳过），不会写共用库。
+
+```bash
+ATRIUM_LIVE_DB=1 ./tests/Atrium.Core.Tests/bin/Release/net11.0/Atrium.Core.Tests.exe -class Atrium.Core.Tests.AtriumLiveDbTests
+```
+
 `-class` / `-method` 匹配的是**完整类型名**：`-class AtriumAuditLoggingTests` 不会命中任何用例，运行器只打印
 `Starting:` 后以 `Total: 0` 结束，看起来像挂死。正确写法是 `-class Atrium.Core.Tests.AtriumAuditLoggingTests`，
 `-method` 还要带方法名。真挂死与"没匹配到"用 CPU 区分：卡住的进程若持续吃 CPU 是自旋，`CPU` 增量为 0 且线程

@@ -18,9 +18,12 @@ namespace Atrium.QuickSql;
 public sealed class AtriumSqlMigrationRun : Atrium.Data.IEntity<string>
 {
     /// <summary>Stable hash of contributor and version, so two modules may each have a version 0007.</summary>
+    // Declared twice on purpose: [MaxLength] carries the validation meaning, and [QuickColumn(Length)] is the
+    // layer the primary-key DDL path reads. With the annotation alone MySQL received
+    // "Id TEXT NOT NULL … PRIMARY KEY (Id)", which the server rejects because a TEXT key needs a length.
     [Key]
     [MaxLength(64)]
-    [QuickColumn(IsIdentity = TriState.No)]
+    [QuickColumn(IsIdentity = TriState.No, Length = 64)]
     public string Id { get; set; } = string.Empty;
 
     /// <summary>The module that shipped the script.</summary>
