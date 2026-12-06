@@ -14,24 +14,30 @@ namespace Atrium.Core.Tests;
 
 /// <summary>
 /// Runs the provider-sensitive parts of Atrium against real servers instead of only SQLite: the SQL
-/// migration runner (multi-statement scripts, the run record, the checksum guard), index creation behind the
-/// retention predicates, and the tracked repository path with its tenant filter.
+/// migration runner, index creation behind the retention predicates, and the tracked repository path with
+/// its tenant filter.
 /// </summary>
 /// <remarks>
-/// Every fact skips when its target is not configured on the machine, so the offline gate stays green; a
-/// passing run here means the target was really reached, not that the assertion was skipped.
+/// <para>
+/// Every fact skips unless <c>ATRIUM_LIVE_DB=1</c> and the target answers, so the offline gate stays green
+/// and a run says what it actually covered. Counting and cleanup go through the ORM rather than hand-written
+/// SQL: an unquoted identifier in raw text is folded to lower case by PostgreSQL, which made the harness
+/// report a missing table that the framework had in fact created.
+/// </para>
 /// </remarks>
 public sealed class AtriumLiveDbTests
 {
+    // A per-run table name, all lower case, so no server's identifier folding can make the create and the
+    // drop disagree, and a previous run's leftover cannot collide with this one.
+    readonly string _probeTable = "atrium_live_doc_" + Guid.NewGuid().ToString("N")[..8];
+
     /// <summary>The providers this book knows how to reach, when the live switch is on.</summary>
     public static TheoryData<DbKind> ConfiguredTargets { get; } = new(
         DbKind.PostgreSql, DbKind.MySql, DbKind.Xugu, DbKind.OceanBase);
 
     /// <summary>
-    /// Live facts are opt-in with <c>ATRIUM_LIVE_DB=1</c>. The offline gate stays green on a machine with no
-    /// servers, and a provider defect gets triaged on purpose instead of showing up as a red run nobody asked
-    /// for. With the switch on, an unreachable target still skips with the server's own reason, so a run says
-    /// what it actually covered.
+    /// Live facts are opt-in. The offline gate stays green on a machine with no servers, and a provider
+    /// defect gets triaged on purpose instead of showing up as a red run nobody asked for.
     /// </summary>
     static void RequireLiveSwitch()
     {
@@ -47,29 +53,31 @@ public sealed class AtriumLiveDbTests
     {
         RequireLiveSwitch();
         await LiveDbTargets.SkipUnlessAvailableAsync(kind);
-        await LiveDbTargets.EnsureDatabaseAsync(kind);
 
-        // Two versions plus a deliberately multi-statement script: a script that both changes the shape and
-        // backfills it is the ordinary case, and whether one command may carry two statements is exactly the
-        // kind of thing that differs between drivers.
+        // Two versions, the second one deliberately two statements: a script that changes the shape and
+        // backfills it is the ordinary case, and some servers run only the first statement of a batched
+        // command — which is why the runner splits (AtriumSqlScript).
         var history = new ScriptHistory(
-            ("0001", "create", "CREATE TABLE AtriumLiveDoc (Id BIGINT NOT NULL, Title VARCHAR(64) NULL)"),
-            ("0002", "seed", "INSERT INTO AtriumLiveDoc (Id, Title) VALUES (1, 'first'); INSERT INTO AtriumLiveDoc (Id, Title) VALUES (2, 'second')"));
+            ("0001", "create", $"CREATE TABLE {_probeTable} (Id BIGINT NOT NULL, Title VARCHAR(64) NULL)"),
+            ("0002", "seed", $"INSERT INTO {_probeTable} (Id, Title) VALUES (1, 'first'); INSERT INTO {_probeTable} (Id, Title) VALUES (2, 'second')"));
 
-        using var first = await BuildAsync(kind, history);
-        await ResetAsync(kind, first);
+        using var provider = await BuildAsync(kind, history);
+        await ResetAsync(provider);
 
-        var report = await AtriumDbMigrator.RunAsync(first, new AtriumMigrationOptions { SeedData = false }, TestContext.Current.CancellationToken);
+        var report = await AtriumDbMigrator.RunAsync(provider, new AtriumMigrationOptions { SeedData = false }, TestContext.Current.CancellationToken);
         Assert.Equal(["live:0001", "live:0002"], report.SqlMigrations);
 
-        using (var verify = first.CreateScope())
+        using (var verify = provider.CreateScope())
         {
-            Assert.Equal(2, await CountAsync(verify.ServiceProvider, "AtriumLiveDoc"));
+            Assert.Equal(2, await MigrationCountAsync(verify.ServiceProvider));
+            Assert.Equal(2, await ProbeCountAsync(verify.ServiceProvider, _probeTable));
         }
 
-        // A second run must be a no-op: this is what makes a rerun of the migrator safe in production.
-        var again = await AtriumDbMigrator.RunAsync(first, new AtriumMigrationOptions { SeedData = false }, TestContext.Current.CancellationToken);
+        // A rerun must be a no-op: this is what makes re-running the migrator safe during a rollout.
+        var again = await AtriumDbMigrator.RunAsync(provider, new AtriumMigrationOptions { SeedData = false }, TestContext.Current.CancellationToken);
         Assert.Equal([], again.SqlMigrations);
+
+        await DropProbeTableAsync(provider, kind);
     }
 
     [Theory]
@@ -78,17 +86,19 @@ public sealed class AtriumLiveDbTests
     {
         RequireLiveSwitch();
         await LiveDbTargets.SkipUnlessAvailableAsync(kind);
-        await LiveDbTargets.EnsureDatabaseAsync(kind);
 
-        var history = new ScriptHistory(("0001", "create", "CREATE TABLE AtriumLiveDoc (Id BIGINT NOT NULL, Title VARCHAR(64) NULL)"));
+        var history = new ScriptHistory(("0001", "create", $"CREATE TABLE {_probeTable} (Id BIGINT NOT NULL, Title VARCHAR(64) NULL)"));
         using var provider = await BuildAsync(kind, history);
-        await ResetAsync(kind, provider);
+        await ResetAsync(provider);
         await AtriumDbMigrator.RunAsync(provider, new AtriumMigrationOptions { SeedData = false }, TestContext.Current.CancellationToken);
 
-        history.Replace("0001", "CREATE TABLE AtriumLiveDoc (Id BIGINT NOT NULL, Title VARCHAR(128) NULL)");
+        // The usual accident: someone amended a released script instead of adding a new one.
+        history.Replace("0001", $"CREATE TABLE {_probeTable} (Id BIGINT NOT NULL, Title VARCHAR(128) NULL)");
         var failure = await Assert.ThrowsAsync<AtriumSqlMigrationException>(
             async () => await AtriumDbMigrator.RunAsync(provider, new AtriumMigrationOptions { SeedData = false }, TestContext.Current.CancellationToken));
         Assert.Contains("live:0001", failure.Message, StringComparison.Ordinal);
+
+        await DropProbeTableAsync(provider, kind);
     }
 
     [Theory]
@@ -97,41 +107,22 @@ public sealed class AtriumLiveDbTests
     {
         RequireLiveSwitch();
         await LiveDbTargets.SkipUnlessAvailableAsync(kind);
-        await LiveDbTargets.EnsureDatabaseAsync(kind);
 
         using var provider = await BuildAsync(kind, new ScriptHistory());
-        await ResetAsync(kind, provider);
+        await ResetAsync(provider);
         var now = DateTime.UtcNow.AddMinutes(-5);
 
         // Both rows are past expiry, but only the completed one is garbage: the in-progress row holds a live
-        // lease. The distinction survives or fails per provider, since the predicate lands on real SQL.
-        await InsertAsync(provider, new AtriumIdempotencyRecord
-        {
-            Id = "live-completed",
-            Fingerprint = new string('f', 64),
-            LeaseId = "lease-1",
-            Status = 2,
-            ExpiresAt = now,
-            CreatedAt = now.AddHours(-1),
-            ResponseHeaders = "{}",
-        });
-        await InsertAsync(provider, new AtriumIdempotencyRecord
-        {
-            Id = "live-in-progress",
-            Fingerprint = new string('g', 64),
-            LeaseId = "lease-2",
-            Status = 1,
-            ExpiresAt = now,
-            CreatedAt = now.AddHours(-1),
-            ResponseHeaders = "{}",
-        });
+        // lease. Whether that distinction survives depends on real SQL, so it is checked per provider.
+        await InsertAsync(provider, IdempotencyRow("live-completed", 2, now));
+        await InsertAsync(provider, IdempotencyRow("live-in-progress", 1, now));
 
         using var scope = provider.CreateScope();
         var removed = await scope.ServiceProvider.GetRequiredService<AtriumRetentionRunner>()
             .RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(1, removed);
-        Assert.Equal(1, await CountAsync(scope.ServiceProvider, "AtriumIdempotency"));
+        Assert.Equal(1, await IdempotencyCountAsync(scope.ServiceProvider));
     }
 
     [Theory]
@@ -140,17 +131,16 @@ public sealed class AtriumLiveDbTests
     {
         RequireLiveSwitch();
         await LiveDbTargets.SkipUnlessAvailableAsync(kind);
-        await LiveDbTargets.EnsureDatabaseAsync(kind);
 
         using var provider = await BuildAsync(kind, new ScriptHistory());
-        await ResetAsync(kind, provider);
+        await ResetAsync(provider);
 
         long id;
         using (var scope = provider.CreateScope())
         using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(new TenantInfo(7, "live-tenant", "Live")))
         {
             var repository = scope.ServiceProvider.GetRequiredService<IRepository<RepoDoc, long>>();
-            var doc = new RepoDoc { Id = 900_001, Title = "live" };
+            var doc = new RepoDoc { Id = 900_001, Title = "live-created" };
             await repository.InsertAsync(doc, autoSave: true, TestContext.Current.CancellationToken);
             id = doc.Id;
 
@@ -160,61 +150,34 @@ public sealed class AtriumLiveDbTests
         }
 
         // Another tenant must not see it: the mandatory filter is enforced by the session the repository
-        // writes through, which is the reason repositories exist here rather than raw statements.
+        // writes through, which is why repositories exist here rather than raw statements.
         using (var other = provider.CreateScope())
         using (other.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(new TenantInfo(8, "other", "Other")))
         {
-            var repository = other.ServiceProvider.GetRequiredService<IRepository<RepoDoc, long>>();
-            Assert.Null(await repository.FindAsync(id, TestContext.Current.CancellationToken));
+            Assert.Null(await other.ServiceProvider.GetRequiredService<IRepository<RepoDoc, long>>()
+                .FindAsync(id, TestContext.Current.CancellationToken));
         }
 
         using (var cleanup = provider.CreateScope())
         using (cleanup.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(new TenantInfo(7, "live-tenant", "Live")))
         {
-            await cleanup.ServiceProvider.GetRequiredService<IRepository<RepoDoc, long>>()
-                .DeleteAsync(id, autoSave: true, TestContext.Current.CancellationToken);
+            var repository = cleanup.ServiceProvider.GetRequiredService<IRepository<RepoDoc, long>>();
+            await repository.DeleteAsync(id, autoSave: true, TestContext.Current.CancellationToken);
+            Assert.Null(await repository.FindAsync(id, TestContext.Current.CancellationToken));
         }
     }
 
-
-    static async Task ResetAsync(DbKind kind, ServiceProvider provider)
-    {
-        // A live run must be repeatable: the migration and retention facts describe a first run, so whatever
-        // an earlier run left has to go first.
-        //
-        // The framework's own tables are cleared through the ORM rather than by raw SQL text: PostgreSQL
-        // folds an unquoted identifier to lower case, so a hand-written DELETE would name a relation that
-        // does not exist, get swallowed as "already clean", and leave the previous run's rows behind — which
-        // then reads as a duplicate key on insert, or as an empty migration history on a rerun.
-        using (var scope = provider.CreateScope())
+    static AtriumIdempotencyRecord IdempotencyRow(string id, int status, DateTime expiresAt)
+        => new()
         {
-            var orm = scope.ServiceProvider.GetRequiredService<QuickSqlOrm>();
-            await orm.Delete<AtriumSqlMigrationRun>()
-                .Where(row => row.Contributor == "live").ExecuteAffrowsAsync(TestContext.Current.CancellationToken);
-            await orm.Delete<AtriumIdempotencyRecord>()
-                .Where(row => row.Id.StartsWith("live-", StringComparison.Ordinal))
-                .ExecuteAffrowsAsync(TestContext.Current.CancellationToken);
-            await orm.Delete<RepoDoc>().Where(row => row.Title.StartsWith("live", StringComparison.Ordinal))
-                .ExecuteAffrowsAsync(TestContext.Current.CancellationToken);
-        }
-
-        // The script's own table is a test artefact, so it is dropped; the quoting follows the server, since
-        // only some of them fold case.
-        var table = kind == DbKind.PostgreSql ? "\"AtriumLiveDoc\"" : "AtriumLiveDoc";
-        using (var scope = provider.CreateScope())
-        {
-            try
-            {
-                await scope.ServiceProvider.GetRequiredService<QuickSqlOrm>()
-                    .Ado.ExecuteNonQueryAsync($"DROP TABLE IF EXISTS {table}");
-            }
-            catch (Exception exception) when (exception.Message.Contains("does not exist", StringComparison.OrdinalIgnoreCase)
-                || exception.Message.Contains("doesn't exist", StringComparison.OrdinalIgnoreCase)
-                || exception.Message.Contains("Unknown table", StringComparison.OrdinalIgnoreCase))
-            {
-            }
-        }
-    }
+            Id = id,
+            Fingerprint = new string('f', 64),
+            LeaseId = "lease-" + id,
+            Status = status,
+            ExpiresAt = expiresAt,
+            CreatedAt = expiresAt.AddHours(-1),
+            ResponseHeaders = "{}",
+        };
 
     static async Task<ServiceProvider> BuildAsync(DbKind kind, IAtriumSqlMigrationContributor history)
     {
@@ -228,21 +191,61 @@ public sealed class AtriumLiveDbTests
             builder.SchemaSync = SchemaSyncPolicy.Execute;
             builder.ForceSchemaSync = true;
         });
+
         var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 
-        // Structure sync is an explicit step in this framework, because a request path must never alter a
-        // production schema. A live host therefore has to run it before its tables exist, exactly as the
-        // SQLite hosts in this book do.
+        // Structure sync is an explicit step here, because a request path must never alter a production
+        // schema; a live host has to run it before its tables exist, as the SQLite hosts do.
         await AtriumQuickSqlSchema.SyncStructureAsync(provider, TestContext.Current.CancellationToken);
         return provider;
     }
 
-    static async Task<int> CountAsync(IServiceProvider provider, string table)
+    static async Task ResetAsync(ServiceProvider provider)
+    {
+        // Rows, not tables: the framework reads its own history table, and a dropped one would read back as
+        // an empty history, making a rerun look like a first run.
+        using var scope = provider.CreateScope();
+        var orm = scope.ServiceProvider.GetRequiredService<QuickSqlOrm>();
+        await orm.Delete<AtriumSqlMigrationRun>()
+            .Where(row => row.Contributor == "live").ExecuteAffrowsAsync(TestContext.Current.CancellationToken);
+        await orm.Delete<AtriumIdempotencyRecord>()
+            .Where(row => row.Id.StartsWith("live-", StringComparison.Ordinal))
+            .ExecuteAffrowsAsync(TestContext.Current.CancellationToken);
+        await orm.Delete<RepoDoc>()
+            .Where(row => row.Title.StartsWith("live-", StringComparison.Ordinal))
+            .ExecuteAffrowsAsync(TestContext.Current.CancellationToken);
+    }
+
+    async Task DropProbeTableAsync(ServiceProvider provider, DbKind kind)
+    {
+        using var scope = provider.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<QuickSqlOrm>()
+            .Ado.ExecuteNonQueryAsync($"DROP TABLE IF EXISTS {_probeTable}");
+    }
+
+    static async Task<int> MigrationCountAsync(IServiceProvider provider)
+    {
+        using var scope = provider.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<QuickSqlOrm>()
+            .Select<AtriumSqlMigrationRun>()
+            .Where(row => row.Contributor == "live")
+            .CountAsync(TestContext.Current.CancellationToken);
+    }
+
+    static async Task<int> IdempotencyCountAsync(IServiceProvider provider)
+    {
+        using var scope = provider.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<QuickSqlOrm>()
+            .Select<AtriumIdempotencyRecord>().CountAsync(TestContext.Current.CancellationToken);
+    }
+
+    static async Task<int> ProbeCountAsync(IServiceProvider provider, string table)
     {
         using var scope = provider.CreateScope();
         var rows = await scope.ServiceProvider.GetRequiredService<QuickSqlOrm>()
             .Ado.QueryAsync<int>($"SELECT COUNT(*) AS Value FROM {table}");
-        return rows.Count;
+        // The scalar is the value inside the single returned row; counting the rows would always answer 1.
+        return rows.First();
     }
 
     static async Task InsertAsync(ServiceProvider provider, AtriumIdempotencyRecord record)
@@ -275,5 +278,5 @@ public sealed class AtriumLiveDbTests
     typeof(AtriumMultiTenancyModule),
     typeof(AtriumDataModule),
     typeof(AtriumSecurityModule),
-    typeof(Atrium.Idempotency.QuickSql.AtriumIdempotencyQuickSqlModule))]
+    typeof(AtriumIdempotencyQuickSqlModule))]
 sealed class LiveDbHostModule : AtriumModule;

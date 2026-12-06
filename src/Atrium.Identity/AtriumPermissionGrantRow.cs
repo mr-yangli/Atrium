@@ -6,7 +6,13 @@ using Atrium.Data;
 namespace Atrium.Identity;
 
 /// <summary>Stored permission decision for a role or a user.</summary>
-[Table("AtriumPermissionGrant")]
+// The table is named shorter than the type on purpose. QuickSql derives an index name as
+// IX_<table>_<members>, and this entity's unique index spans four columns: with the type's own name that
+// comes to 72 characters, and MySQL caps identifiers at 64 — structure sync then fails while creating the
+// index, which is to say Atrium.Identity could not be installed on MySQL at all (measured on a live target
+// on 2026-12-07). AtriumGrant keeps the generated name at 62; AtriumSchemaNamingTests fails the gate if a
+// future composite index overflows again.
+[Table("AtriumGrant")]
 [Index(nameof(OwnerKey), nameof(ProviderName), nameof(ResourceId), nameof(PermissionName), IsUnique = true)]
 public sealed class AtriumPermissionGrantRow : IEntity<long>, ICreationAudited, ITenantEntity
 {
