@@ -6,3 +6,5 @@
 TestResults/
 // 打包与探针的输出目录，不入库
 .build/
+// dotnet pack 的输出目录
+artifacts/
