@@ -6,7 +6,7 @@
     <File Path="README.md" />
     <File Path="LICENSE" />
   </Folder>
-  <Folder Name="/src/Foundation/">
+  <Folder Name="/src/">
     <Project Path="src/Atrium.Core/Atrium.Core.csproj" />
     <Project Path="src/Atrium.Data/Atrium.Data.csproj" />
     <Project Path="src/Atrium.Uow/Atrium.Uow.csproj" />
@@ -16,40 +16,30 @@
     <Project Path="src/Atrium.ObjectMapping.Mapperly/Atrium.ObjectMapping.Mapperly.csproj" />
     <Project Path="src/Atrium.Caching/Atrium.Caching.csproj" />
     <Project Path="src/Atrium.Caching.QuickRedis/Atrium.Caching.QuickRedis.csproj" />
-  </Folder>
-  <Folder Name="/src/Persistence/">
     <Project Path="src/Atrium.QuickSql/Atrium.QuickSql.csproj" />
     <Project Path="src/Atrium.AuditLogging/Atrium.AuditLogging.csproj" />
     <Project Path="src/Atrium.Settings/Atrium.Settings.csproj" />
     <Project Path="src/Atrium.Settings.QuickSql/Atrium.Settings.QuickSql.csproj" />
     <Project Path="src/Atrium.Idempotency/Atrium.Idempotency.csproj" />
     <Project Path="src/Atrium.Idempotency.QuickSql/Atrium.Idempotency.QuickSql.csproj" />
-  </Folder>
-  <Folder Name="/src/Identity/">
     <Project Path="src/Atrium.MultiTenancy.Abstractions/Atrium.MultiTenancy.Abstractions.csproj" />
     <Project Path="src/Atrium.MultiTenancy/Atrium.MultiTenancy.csproj" />
     <Project Path="src/Atrium.Authorization.Abstractions/Atrium.Authorization.Abstractions.csproj" />
     <Project Path="src/Atrium.Authorization/Atrium.Authorization.csproj" />
     <Project Path="src/Atrium.Identity/Atrium.Identity.csproj" />
     <Project Path="src/Atrium.Authentication.Jwt/Atrium.Authentication.Jwt.csproj" />
-  </Folder>
-  <Folder Name="/src/Http/">
     <Project Path="src/Atrium.AspNetCore/Atrium.AspNetCore.csproj" />
     <Project Path="src/Atrium.AspNetCore.AuditLogging/Atrium.AspNetCore.AuditLogging.csproj" />
     <Project Path="src/Atrium.AspNetCore.Crypto/Atrium.AspNetCore.Crypto.csproj" />
     <Project Path="src/Atrium.AspNetCore.Scalar/Atrium.AspNetCore.Scalar.csproj" />
-  </Folder>
-  <Folder Name="/src/Messaging/">
     <Project Path="src/Atrium.EventBus.Abstractions/Atrium.EventBus.Abstractions.csproj" />
     <Project Path="src/Atrium.EventBus.Local/Atrium.EventBus.Local.csproj" />
-  </Folder>
-  <Folder Name="/src/Tooling/">
     <Project Path="src/Atrium.Generators/Atrium.Generators.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Atrium.Core.Tests/Atrium.Core.Tests.csproj" />
   </Folder>
   <Folder Name="/samples/">
-    <Project Path="samples/Atrium.Sample/Atrium.Sample.csproj" />
+    <Project Path="src/Atrium.Sample/Atrium.Sample.csproj" />
   </Folder>
 </Solution>

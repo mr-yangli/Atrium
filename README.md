@@ -66,6 +66,8 @@ app.Run();
 
 模块作者不需要写一串 `AddScoped`。`AddAtriumApplication` 在模块配置阶段之后扫描根模块程序集的引用闭包，按三条约定登记：契约上带 `[AtriumCollectionContract]` 的收集合服务（权限 provider、租户解析贡献者、种子贡献者、schema 贡献者等）；`I` + 实现名精确匹配的注册为单服务；派生自 `AtriumDbContext` 的注册自己。生命周期与顺序的例外写在类上（`[AtriumRegisterServices]`），宿主或模块的手写注册始终优先，歧义在组合期抛而不是等运行期赌顺序。
 
+可运行的离线 quick-start 见 [`src/Atrium.Sample`](src/Atrium.Sample/README.md)：不接数据库和 Redis，`dotnet run` 即可验证模块组合、`UseAtriumPipeline()`、统一 envelope 与 Options 启动校验。
+
 ## 能力一览
 
 | 包 | 负责什么 |

@@ -210,7 +210,7 @@ framework/
     Atrium.BlobStoring.Aliyun
     Atrium.BlobStoring.FileSystem     # 仅开发/测试
     Atrium.Sms.Aliyun
-  samples/
+    Atrium.Sample                # 离线 quick-start，不是要发布的框架包
   tests/
 ```
 
@@ -1045,7 +1045,7 @@ QuickSql 已有实体源生成器与 AOT-safe 注册入口，但其文档给出�
 
 ## 13. 概念性使用方式
 
-Program.cs 保持 ABP 风格的薄启动入口：创建 Host、指定唯一根模块、构建和运行。业务模块与 provider 组合放在 `OrdersHttpApiHostModule`，不在启动文件里铺开一串 `AddXxx` 配置。模块注册、Options 配置、生成 endpoint mapping、OpenAPI 聚合与 Scalar 文档已实现；示例 quick-start 仍待补。
+Program.cs 保持 ABP 风格的薄启动入口：创建 Host、指定唯一根模块、构建和运行。业务模块与 provider 组合放在 `OrdersHttpApiHostModule`，不在启动文件里铺开一串 `AddXxx` 配置。模块注册、Options 配置、生成 endpoint mapping、OpenAPI 聚合与 Scalar 文档已实现；离线可运行的 quick-start 见 `src/Atrium.Sample`（模块开发指南仍待补）。
 
 ```csharp
 using Atrium.Modularity;
