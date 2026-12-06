@@ -16,15 +16,19 @@ MIT 协议。设计文档见 [`docs/architecture.md`](docs/architecture.md)，�
 ## 安装
 
 ```bash
-dotnet add package Atrium.Core
-dotnet add package Atrium.AspNetCore
-dotnet add package Atrium.Identity
-dotnet add package Atrium.QuickSql          # 持久层约定与工作单元
-dotnet add package Atrium.AuditLogging
-dotnet add package Atrium.Settings.QuickSql
-dotnet add package Atrium.Caching.QuickRedis # 缓存 provider：由宿主选择
-dotnet add package QuickSql.Providers.Postgre # 数据库驱动由应用侧自装
+dotnet add package QuickAtrium.Core
+dotnet add package QuickAtrium.AspNetCore
+dotnet add package QuickAtrium.Identity
+dotnet add package QuickAtrium.QuickSql          # 持久层约定与工作单元
+dotnet add package QuickAtrium.AuditLogging
+dotnet add package QuickAtrium.Settings.QuickSql
+dotnet add package QuickAtrium.Caching.QuickRedis # 缓存 provider：由宿主选择
+dotnet add package QuickSql.Providers.Postgre     # 数据库驱动由应用侧自装
 ```
+
+包名前缀是 `QuickAtrium.*`，代码里的命名空间仍是 `Atrium.*`（照旧写 `using Atrium.Identity;`）：
+nuget.org 预留了 `Atrium.*` 这批包 ID（推送得到 409 “The package ID is reserved”，站上并不存在同名包，也不是别人占用），
+于是包名落回本家族已验证可用的 `Quick` 前缀，源码与 API 一字不改。
 
 ## 快速上手
 

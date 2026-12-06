@@ -1,0 +1,9 @@
+<Project>
+  <!-- nuget.org 把 Atrium.* 这批包 ID 整体预留了（推送得到 409 “The package ID is reserved”，而站上并不存在
+       同名包，也不是别人占用）。PackageId 与 C# 命名空间是解耦的，所以只给包名加 Quick 前缀落回已验证可用的
+       家族前缀：源码里 namespace Atrium.*、using、类型名一个都不改，读者安装的是 QuickAtrium.Core。
+       必须写在 targets（project 之后求值）——各家 csproj 自己写了 PackageId，props 里的映射会被它覆盖。 -->
+  <PropertyGroup Condition="'$(IsPackable)' != 'false' And $(PackageId.StartsWith('Atrium.'))">
+    <PackageId>Quick$(PackageId)</PackageId>
+  </PropertyGroup>
+</Project>
