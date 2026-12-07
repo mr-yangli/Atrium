@@ -223,7 +223,7 @@ framework/
 - 2026-11 原名 **Spark**：实测 `Spark.Core`、`Spark.AspNetCore` 已被 nuget.org 上他人占用；候选品牌写法 `Spark:` 也不成立——包 ID 只允许字母、数字、`.`、`-`（`dotnet pack` 对含 `:` 的 ID 直接报"包含无效字符"），而 `:` 同时在 Windows 文件名与 C# 标识符里非法。
 - 2026-12-03 改为 **Atrium**：取"一个屋顶下、各房间围绕共享中庭开门"，正是模块化单体的形状；当时查得整条 `Atrium.*` 在画廊上无同名包。
 - 2026-12-07 改为 **Motte**：真要发布时 27 颗包全部得到 409 `The package ID is reserved`——页面 404、搜索无同名包、也不是别人占用，是平台预留。**教训写死在这里：在 nuget.org 上"查不到同名包"不等于"这个 ID 允许你用"，预留状态无法预先查询，只有推一颗才知道。** 新词取 motte-and-bailey 的 motte（人工土丘上的主堡，四周外郭院落拱卫），语义仍是"内核 + 拱卫它的模块"；一个词同时用作仓库名、命名空间、类型前缀与包 ID（装 `Motte.Identity`，写 `using Motte.Identity;`）。
-- 被占用的备选裸词实测清单：`Keystone`/`Anvil`/`Bedrock`/`Meridian`/`Wildfire`/`Beacon`/`Blaze`，以及结构语义一路的 `Axle.*`（`Axle.Core` 页面 200）、`Keel.*`（`Keel.Infra.*`）、`Truss.*`（`Truss.Domain/.Messaging/.AspNetCore`——连分包命名形状都撞）、`Lintel.*`、`Bailey.*`；相对干净的是 `Motte.*`/`Cloister.*`/`Donjon.*`/`Barbican.*`/`Pier.*`/`Mast.*`。**`Motte.*` 是否同样被平台预留，仍未经推送验证**（本仓当前 0 颗已发布）。
+- 被占用的备选裸词实测清单：`Keystone`/`Anvil`/`Bedrock`/`Meridian`/`Wildfire`/`Beacon`/`Blaze`，以及结构语义一路的 `Axle.*`（`Axle.Core` 页面 200）、`Keel.*`（`Keel.Infra.*`）、`Truss.*`（`Truss.Domain/.Messaging/.AspNetCore`——连分包命名形状都撞）、`Lintel.*`、`Bailey.*`；相对干净的是 `Cloister.*`/`Donjon.*`/`Barbican.*`/`Pier.*`/`Mast.*`。`Motte.*` 没有踩到预留：2026-12-08 二十七颗 1.0.0 全部推送成功并按 §4.2 的口径核对上架。
 
 历史上叫过 Spark、Atrium 的痕迹应已全部清除，发现残留（含 URL、包名、表名、诊断号）请一并改掉。
 
@@ -299,6 +299,18 @@ BackgroundJobs.QuickSql -> BackgroundJobs.QuickJob + QuickSql
 不要建立没有实际用例的通用层：本方案不单独提供租户 Features、通用分布式锁、Castle runtime proxy 或 AWS/S3 provider。多实例后台任务通过 QuickJob 的持久 Store/claim lease 与幂等约束处理；若将来出现无法由这些能力满足的跨模块锁需求，再单独评估锁抽象。
 
 动态代理默认由编译期生成接口代理；拦截器由 DI 显式注册和排序。生成器对不支持的签名给出编译诊断，不静默回退到运行时反射代理；代理只覆盖框架 DI 注册的服务，不代理手动 `new` 的对象或领域实体。动态代理不负责生成 HTTP endpoint。依赖注入只采用构造函数注入，v1 不增加属性注入。
+
+### 4.2 发布口径
+
+首发 **1.0.0 / 2026-12-08 / 27 颗**（`src/*/*.csproj` 里可打包的颗数，含 `Motte.Generators`；`Motte.Sample` 与测试册不打包）。以下五条是这次发布实际踩出来的，不是设想：
+
+- **版本只写在 `Directory.Build.props` 的 `<Version>`**，各 csproj 只写 `PackageId` 与 `Description`；本仓**不打 git tag、也没有 CHANGELOG**（与 QuickSql 仓不同），发布历史以提交为准。
+- **先提交、再打包**：nuspec 的 `<repository commit>` 取工作树状态，先 pack 后 commit 会让包自述一个不含该改动的 commit。打包门禁是 `dotnet build Motte.slnx -c Release --no-incremental` 零警零错 + 离线测试全绿。
+- **只认两个证据**：推送侧看 `PUT … Created`（收下）或 `Conflict`（该 ID+版本服务端已持有，即重推一颗就能反证上一轮成功）；读侧看 `https://globalcdn.nuget.org/packages/<id小写>.<版本>.nupkg` 返回 200 **且**包内 `lib/**/*.dll` 的 SHA256 与本地产物一致。外层字节数会多约 13 KB（入库时加的仓库 countersignature），不许按大小一致判失败。
+- **`--skip-duplicate` 会造假成功**：它把 409 打印成"包已存在"并以退出码 0 收工，所以批量脚本里不能同时用"跳过重复"和"按退出码计数"。
+- **API Key 的两条硬约束**：① 新 key 的 Glob pattern 必须覆盖包 ID 前缀（这里是 `Motte*`）且 scope 选"Push new packages and package versions"，否则全新 ID 一律 403，而错误文本笼统得像 key 失效；② 读剪贴板、清洗空白、推送必须留在**同一段 PowerShell**里——本次先把 key 经 bash 变量转一手，`X-NuGet-ApiKey` 里带进一个 `\r`，二十七颗全在客户端就报 `New-line or NUL characters are not allowed in header values`，**零次上传**，看起来却像整批被拒。key 值不回显、不落盘，页面上那个 `Copy` 按钮在刷新前可重复取用。
+
+读侧滞后实测：推送完成后第一轮 globalcdn 只有 1/27 返回 200，约七分钟后 27/27；而更早推的那颗曾 40 分钟仍 404。所以 404 在窗口内不构成失败判据，只有 `Conflict` + 内层哈希能定案。
 
 ## 5. 参考 ABP 的业务模块设计
 
