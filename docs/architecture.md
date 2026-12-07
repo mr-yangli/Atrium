@@ -218,7 +218,14 @@ framework/
 
 ### 4.1 命名约定
 
-**为什么是 Motte（2026-12-03 定名）**：本框架原名 Spark，实测发现 `Spark.Core`、`Spark.AspNetCore` 已被 nuget.org 上他人占用，而候选品牌写法 `Spark:` 不成立——NuGet 包 ID 只允许字母、数字、`.`、`-`（实测 `dotnet pack` 直接报"包含无效字符"），`:` 同时在 Windows 文件名与 C# 标识符里非法。故整体改用单一新词 **Motte**：建筑学里"一个屋顶下围绕共享中庭排列的多个房间"，正是模块化单体的定义，且在 nuget.org 上整条 `Motte.*` 命名空间为空（`Keystone`/`Anvil`/`Bedrock`/`Meridian`/`Wildfire`/`Beacon`/`Blaze` 等备选裸词均已被占）。历史上叫过 Spark 的痕迹应已全部清除，发现残留请一并改掉。
+**名字的两次变更，都因为发布面而不是审美**：
+
+- 2026-11 原名 **Spark**：实测 `Spark.Core`、`Spark.AspNetCore` 已被 nuget.org 上他人占用；候选品牌写法 `Spark:` 也不成立——包 ID 只允许字母、数字、`.`、`-`（`dotnet pack` 对含 `:` 的 ID 直接报"包含无效字符"），而 `:` 同时在 Windows 文件名与 C# 标识符里非法。
+- 2026-12-03 改为 **Atrium**：取"一个屋顶下、各房间围绕共享中庭开门"，正是模块化单体的形状；当时查得整条 `Atrium.*` 在画廊上无同名包。
+- 2026-12-07 改为 **Motte**：真要发布时 27 颗包全部得到 409 `The package ID is reserved`——页面 404、搜索无同名包、也不是别人占用，是平台预留。**教训写死在这里：在 nuget.org 上"查不到同名包"不等于"这个 ID 允许你用"，预留状态无法预先查询，只有推一颗才知道。** 新词取 motte-and-bailey 的 motte（人工土丘上的主堡，四周外郭院落拱卫），语义仍是"内核 + 拱卫它的模块"；一个词同时用作仓库名、命名空间、类型前缀与包 ID（装 `Motte.Identity`，写 `using Motte.Identity;`）。
+- 被占用的备选裸词实测清单：`Keystone`/`Anvil`/`Bedrock`/`Meridian`/`Wildfire`/`Beacon`/`Blaze`，以及结构语义一路的 `Axle.*`（`Axle.Core` 页面 200）、`Keel.*`（`Keel.Infra.*`）、`Truss.*`（`Truss.Domain/.Messaging/.AspNetCore`——连分包命名形状都撞）、`Lintel.*`、`Bailey.*`；相对干净的是 `Motte.*`/`Cloister.*`/`Donjon.*`/`Barbican.*`/`Pier.*`/`Mast.*`。**`Motte.*` 是否同样被平台预留，仍未经推送验证**（本仓当前 0 颗已发布）。
+
+历史上叫过 Spark、Atrium 的痕迹应已全部清除，发现残留（含 URL、包名、表名、诊断号）请一并改掉。
 
 命名按 ABP 常用的“框架前缀 + 模块名 + provider/layer 后缀”收敛，先保证项目名、命名空间和模块类名一一对应：
 
