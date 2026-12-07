@@ -2,7 +2,7 @@
 
 .NET 11 的模块化单体框架：一个进程里按业务模块分房间，模块装配、多租户隔离、权限、身份、审计、缓存、设置与数据迁移各自成包、可单独取用。名字取自 motte-and-bailey 的 motte——土丘上的主堡，四周的外郭院落围着它：一个内核，加一圈各司其职的模块。
 
-MIT 协议。设计文档见 [`docs/architecture.md`](docs/architecture.md)，配置项对照见 [`docs/configuration.md`](docs/configuration.md)，测试口径见 [`docs/testing.md`](docs/testing.md)，剩余条目见 [`docs/todo.md`](docs/todo.md)。
+MIT 协议。设计文档见 [`docs/architecture.md`](docs/architecture.md)，配置项对照见 [`docs/configuration.md`](docs/configuration.md)，新增业务模块照 [`docs/module-guide.md`](docs/module-guide.md) 走，测试口径见 [`docs/testing.md`](docs/testing.md)，剩余条目见 [`docs/todo.md`](docs/todo.md)。
 
 ## 适合什么
 
