@@ -312,6 +312,8 @@ BackgroundJobs.QuickSql -> BackgroundJobs.QuickJob + QuickSql
 
 读侧滞后实测：推送完成后第一轮 globalcdn 只有 1/27 返回 200，约七分钟后 27/27；而更早推的那颗曾 40 分钟仍 404。所以 404 在窗口内不构成失败判据，只有 `Conflict` + 内层哈希能定案。
 
+**本机做不出"真还原"的证据，别把它当失败**：这台机器上 `api.nuget.org` 的 V3 一律 302 到 `nuget.azure.cn` 镜像，`www.nuget.org` 不提供 V3 入口，而镜像明显更滞后——QuickId 在 globalcdn 已经 200 且内层哈希一致时，镜像的 `v3-flatcontainer/quickid/index.json` 仍返回 `BlobNotFound`。于是 `dotnet restore` 只会报"找不到包"，那测的是镜像而不是发布结果。定案面因此固定在两处：推送侧的 `Created`/`Conflict`，与源站 CDN 的 200 + 内层哈希。
+
 **发布面的第二道核对（这次靠它抓到缺口）**：二十七颗自身字节完好，但按 nuspec 逐颗探依赖时发现 `QuickId 11.0.0` 根本不在画廊——`Motte.QuickSql`/`Motte.Identity`/`Motte.AuditLogging` 及下游共**七颗**因此还原失败（NU1101）。包内哈希比对查不出这种缺口，它只看已上传的字节，不看依赖是否可解析；**定案证据必须再加一条：按 nuspec 把每条依赖 ID+版本探一遍 globalcdn**。处置：`QuickId 11.0.0` 同日补发（推之前先审——Release 零警零错、自带 16 条用例全绿，重打的包与 11 月 13 日那颗内层 `QuickId.dll`/`QuickId.xml`/nuspec 逐文件 SHA256 相同，差的只是 zip 时间戳），第 22 轮（约 22 分钟）globalcdn 转 200 且内层哈希一致，此后 29 条依赖 **unresolvable=0**。`QuickId` 这个 ID 同样没被平台预留：全新 ID 是否可用，照旧只有推一颗才知道。
 
 没有采纳的另一条路是把雪花生成收进 `Motte.Core`——全仓只有 `src/Motte.QuickSql/QuickIdGenerator.cs` 一处用到它（`new SnowflakeIdGenerator(workerId)` + `NextId()`），收编代价其实很小，但那样框架就自带一套与 QuickId 同源的雪花实现，两个 epoch 一旦不同，跨系统的 id 语义就分叉了。
