@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Motte.AspNetCore.AuditLogging</PackageId>
+    <Description>Request auditing middleware for Motte's audit log; the only Motte web package that needs the audit module.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\Motte.AspNetCore\Motte.AspNetCore.csproj" />
+    <ProjectReference Include="..\Motte.AuditLogging\Motte.AuditLogging.csproj" />
+    <ProjectReference Include="..\Motte.Security\Motte.Security.csproj" />
+  </ItemGroup>
+</Project>

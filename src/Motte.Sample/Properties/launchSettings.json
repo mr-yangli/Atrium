@@ -1,0 +1,12 @@
+{
+  "profiles": {
+    "Motte.Sample": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "applicationUrl": "https://localhost:62280;http://localhost:62281"
+    }
+  }
+}

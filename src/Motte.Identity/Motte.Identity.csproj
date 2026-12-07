@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Motte.Identity</PackageId>
+    <Description>Framework-owned users, roles, permission grants, and refresh tokens backed by QuickSql.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Motte.Core\Motte.Core.csproj" />
+    <ProjectReference Include="..\Motte.Security\Motte.Security.csproj" />
+    <ProjectReference Include="..\Motte.Data\Motte.Data.csproj" />
+    <ProjectReference Include="..\Motte.MultiTenancy.Abstractions\Motte.MultiTenancy.Abstractions.csproj" />
+    <ProjectReference Include="..\Motte.Authorization.Abstractions\Motte.Authorization.Abstractions.csproj" />
+    <ProjectReference Include="..\Motte.QuickSql\Motte.QuickSql.csproj" />
+    <PackageReference Include="QuickSql.Core" Version="11.0.0" />
+    <PackageReference Include="QuickId" Version="11.0.0" />
+    <PackageReference Include="QuickSql.Generators" Version="11.0.0" />
+  </ItemGroup>
+
+  <!-- QuickSql.Generators emits a public metadata holder with no doc comments, and generator output is not a
+       Compile item, so a per-file exemption cannot reach it. Scoped to this project and to CS1591 only: other
+       documentation diagnostics still apply here, and this block disappears once the generator writes its own
+       "#pragma warning disable CS1591" header (which Motte.Generators does). -->
+  <PropertyGroup>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+</Project>

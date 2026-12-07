@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Motte.MultiTenancy</PackageId>
+    <Description>Tenant registration, resolution, and validation for Motte.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Motte.Core\Motte.Core.csproj" />
+    <ProjectReference Include="..\Motte.Security\Motte.Security.csproj" />
+    <ProjectReference Include="..\Motte.MultiTenancy.Abstractions\Motte.MultiTenancy.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

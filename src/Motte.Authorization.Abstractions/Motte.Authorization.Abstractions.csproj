@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Motte.Authorization.Abstractions</PackageId>
+    <Description>Permission definitions, checkers, and resource authorization contracts for Motte.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Motte.Core\Motte.Core.csproj" />
+    <ProjectReference Include="..\Motte.Security\Motte.Security.csproj" />
+    <ProjectReference Include="..\Motte.MultiTenancy.Abstractions\Motte.MultiTenancy.Abstractions.csproj" />
+    <PackageReference Include="Microsoft.AspNetCore.Authorization" Version="11.0.0" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Motte.Security</PackageId>
+    <Description>Provider-neutral current-user security abstractions for Motte.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Motte.Core\Motte.Core.csproj" />
+  </ItemGroup>
+</Project>

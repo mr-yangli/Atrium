@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Motte.AspNetCore.Crypto</PackageId>
+    <Description>Opt-in AES-GCM request and response payload protection for Motte ASP.NET Core endpoints.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\Motte.AspNetCore\Motte.AspNetCore.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <PackageId>Atrium.Security</PackageId>
-    <Description>Provider-neutral current-user security abstractions for Atrium.</Description>
-  </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\Atrium.Core\Atrium.Core.csproj" />
-  </ItemGroup>
-</Project>

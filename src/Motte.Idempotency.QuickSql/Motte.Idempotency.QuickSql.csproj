@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Motte.Idempotency.QuickSql</PackageId>
+    <Description>QuickSql/UoW backed idempotency store for Motte.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Motte.Idempotency\Motte.Idempotency.csproj" />
+    <ProjectReference Include="..\Motte.Uow\Motte.Uow.csproj" />
+    <ProjectReference Include="..\Motte.QuickSql\Motte.QuickSql.csproj" />
+    <PackageReference Include="QuickSql.Core" Version="11.0.0" />
+  </ItemGroup>
+</Project>

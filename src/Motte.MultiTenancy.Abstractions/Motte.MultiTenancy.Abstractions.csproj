@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Motte.MultiTenancy.Abstractions</PackageId>
+    <Description>Provider-neutral tenant context and tenant resolution contracts for Motte.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Motte.Core\Motte.Core.csproj" />
+  </ItemGroup>
+</Project>

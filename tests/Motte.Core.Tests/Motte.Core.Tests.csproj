@@ -1,0 +1,70 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <!-- xunit v3 runs through Microsoft.Testing.Platform as an apphost, like the other QuickNet books. -->
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0">
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
+    <PackageReference Include="xunit.v3" Version="4.0.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Motte.Generators\Motte.Generators.csproj"
+                      OutputItemType="Analyzer" />
+    <ProjectReference Include="..\..\src\Motte.Core\Motte.Core.csproj" />
+    <ProjectReference Include="..\..\src\Motte.Validation\Motte.Validation.csproj" />
+    <ProjectReference Include="..\..\src\Motte.ObjectMapping\Motte.ObjectMapping.csproj" />
+    <ProjectReference Include="..\..\src\Motte.ObjectMapping.Mapperly\Motte.ObjectMapping.Mapperly.csproj" />
+    <ProjectReference Include="..\..\src\Motte.AspNetCore\Motte.AspNetCore.csproj" />
+    <ProjectReference Include="..\..\src\Motte.AspNetCore.AuditLogging\Motte.AspNetCore.AuditLogging.csproj" />
+    <ProjectReference Include="..\..\src\Motte.AspNetCore.Crypto\Motte.AspNetCore.Crypto.csproj" />
+    <ProjectReference Include="..\..\src\Motte.AspNetCore.Scalar\Motte.AspNetCore.Scalar.csproj" />
+    <ProjectReference Include="..\..\src\Motte.AuditLogging\Motte.AuditLogging.csproj" />
+    <ProjectReference Include="..\..\src\Motte.Security\Motte.Security.csproj" />
+    <ProjectReference Include="..\..\src\Motte.Settings\Motte.Settings.csproj" />
+    <ProjectReference Include="..\..\src\Motte.Settings.QuickSql\Motte.Settings.QuickSql.csproj" />
+    <ProjectReference Include="..\..\src\Motte.MultiTenancy.Abstractions\Motte.MultiTenancy.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Motte.MultiTenancy\Motte.MultiTenancy.csproj" />
+    <ProjectReference Include="..\..\src\Motte.Caching\Motte.Caching.csproj" />
+    <ProjectReference Include="..\..\src\Motte.Caching.QuickRedis\Motte.Caching.QuickRedis.csproj" />
+    <ProjectReference Include="..\..\src\Motte.Data\Motte.Data.csproj" />
+    <ProjectReference Include="..\..\src\Motte.Uow\Motte.Uow.csproj" />
+    <ProjectReference Include="..\..\src\Motte.EventBus.Abstractions\Motte.EventBus.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Motte.EventBus.Local\Motte.EventBus.Local.csproj" />
+    <ProjectReference Include="..\..\src\Motte.Idempotency\Motte.Idempotency.csproj" />
+    <ProjectReference Include="..\..\src\Motte.Idempotency.QuickSql\Motte.Idempotency.QuickSql.csproj" />
+    <ProjectReference Include="..\..\src\Motte.QuickSql\Motte.QuickSql.csproj" />
+    <ProjectReference Include="..\..\src\Motte.Authorization.Abstractions\Motte.Authorization.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\Motte.Authorization\Motte.Authorization.csproj" />
+    <ProjectReference Include="..\..\src\Motte.Identity\Motte.Identity.csproj" />
+    <ProjectReference Include="..\..\src\Motte.Authentication.Jwt\Motte.Authentication.Jwt.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- One embedded SQL history, so the migration runner is tested against the real packaging path. -->
+    <EmbeddedResource Include="Migrations\**\*.sql" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Tenant isolation has to be proven against a live database, not a mock of the ORM. -->
+    <PackageReference Include="QuickSql.Providers.Sqlite" Version="11.0.0" />
+    <PackageReference Include="QuickSql.Providers.PostgreSql" Version="11.0.0" />
+    <PackageReference Include="QuickSql.Providers.MySql" Version="11.0.0" />
+    <PackageReference Include="QuickSql.Providers.Xugu" Version="11.0.0" />
+    <PackageReference Include="QuickSql.Providers.OceanBase" Version="11.0.0" />
+    <!-- QuickSql loads drivers by assembly name at run time, so the ADO assemblies must be in the output;
+         the vendor DLL goes under drivers/. Same versions the QuickSql test book pins, so a difference seen
+         here is Motte’s behaviour rather than a driver mismatch. -->
+    <PackageReference Include="Npgsql" Version="10.0.3" />
+    <PackageReference Include="MySqlConnector" Version="3.0.0" />
+    <None Include="..\..\..\sql\src\QuickSql.Providers.Xugu\Driver\XuguClient.dll"
+          Link="drivers\XuguClient.dll" CopyToOutputDirectory="PreserveNewest"
+          Condition="Exists('..\..\..\sql\src\QuickSql.Providers.Xugu\Driver\XuguClient.dll')" />
+    <PackageReference Include="QuickId" Version="11.0.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
+    <PackageReference Include="QuickSql.Generators" Version="11.0.0" />
+  </ItemGroup>
+</Project>

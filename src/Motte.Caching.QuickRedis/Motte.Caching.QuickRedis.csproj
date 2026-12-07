@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Motte.Caching.QuickRedis</PackageId>
+    <Description>QuickRedis backed cache provider for Motte, so invalidation is shared across instances.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Motte.Core\Motte.Core.csproj" />
+    <ProjectReference Include="..\Motte.Caching\Motte.Caching.csproj" />
+    <PackageReference Include="Quick.Redis" Version="10.4.0" />
+  </ItemGroup>
+</Project>

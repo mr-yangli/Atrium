@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Motte.AuditLogging</PackageId>
+    <Description>Operation and entity-change audit records with redaction, stored through QuickSql.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Motte.Core\Motte.Core.csproj" />
+    <ProjectReference Include="..\Motte.Data\Motte.Data.csproj" />
+    <ProjectReference Include="..\Motte.Security\Motte.Security.csproj" />
+    <ProjectReference Include="..\Motte.MultiTenancy.Abstractions\Motte.MultiTenancy.Abstractions.csproj" />
+    <ProjectReference Include="..\Motte.QuickSql\Motte.QuickSql.csproj" />
+    <PackageReference Include="QuickSql.Core" Version="11.0.0" />
+    <PackageReference Include="QuickId" Version="11.0.0" />
+  </ItemGroup>
+</Project>

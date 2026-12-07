@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Motte.Settings</PackageId>
+    <Description>Declared settings with per-scope overrides, typed resolution and sensitive masking.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Motte.Core\Motte.Core.csproj" />
+    <ProjectReference Include="..\Motte.Caching\Motte.Caching.csproj" />
+    <ProjectReference Include="..\Motte.MultiTenancy.Abstractions\Motte.MultiTenancy.Abstractions.csproj" />
+    <ProjectReference Include="..\Motte.Security\Motte.Security.csproj" />
+  </ItemGroup>
+</Project>

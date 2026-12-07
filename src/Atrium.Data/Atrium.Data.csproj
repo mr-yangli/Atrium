@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <PackageId>Atrium.Data</PackageId>
-    <Description>Provider-neutral data filter, soft-delete, and auditing entity contracts for Atrium.</Description>
-  </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\Atrium.Core\Atrium.Core.csproj" />
-  </ItemGroup>
-</Project>

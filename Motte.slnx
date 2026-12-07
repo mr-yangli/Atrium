@@ -1,0 +1,45 @@
+<Solution>
+  <Folder Name="/docs/">
+    <File Path="docs/architecture.md" />
+    <File Path="docs/testing.md" />
+    <File Path="docs/todo.md" />
+    <File Path="README.md" />
+    <File Path="LICENSE" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Motte.Core/Motte.Core.csproj" />
+    <Project Path="src/Motte.Data/Motte.Data.csproj" />
+    <Project Path="src/Motte.Uow/Motte.Uow.csproj" />
+    <Project Path="src/Motte.Security/Motte.Security.csproj" />
+    <Project Path="src/Motte.Validation/Motte.Validation.csproj" />
+    <Project Path="src/Motte.ObjectMapping/Motte.ObjectMapping.csproj" />
+    <Project Path="src/Motte.ObjectMapping.Mapperly/Motte.ObjectMapping.Mapperly.csproj" />
+    <Project Path="src/Motte.Caching/Motte.Caching.csproj" />
+    <Project Path="src/Motte.Caching.QuickRedis/Motte.Caching.QuickRedis.csproj" />
+    <Project Path="src/Motte.QuickSql/Motte.QuickSql.csproj" />
+    <Project Path="src/Motte.AuditLogging/Motte.AuditLogging.csproj" />
+    <Project Path="src/Motte.Settings/Motte.Settings.csproj" />
+    <Project Path="src/Motte.Settings.QuickSql/Motte.Settings.QuickSql.csproj" />
+    <Project Path="src/Motte.Idempotency/Motte.Idempotency.csproj" />
+    <Project Path="src/Motte.Idempotency.QuickSql/Motte.Idempotency.QuickSql.csproj" />
+    <Project Path="src/Motte.MultiTenancy.Abstractions/Motte.MultiTenancy.Abstractions.csproj" />
+    <Project Path="src/Motte.MultiTenancy/Motte.MultiTenancy.csproj" />
+    <Project Path="src/Motte.Authorization.Abstractions/Motte.Authorization.Abstractions.csproj" />
+    <Project Path="src/Motte.Authorization/Motte.Authorization.csproj" />
+    <Project Path="src/Motte.Identity/Motte.Identity.csproj" />
+    <Project Path="src/Motte.Authentication.Jwt/Motte.Authentication.Jwt.csproj" />
+    <Project Path="src/Motte.AspNetCore/Motte.AspNetCore.csproj" />
+    <Project Path="src/Motte.AspNetCore.AuditLogging/Motte.AspNetCore.AuditLogging.csproj" />
+    <Project Path="src/Motte.AspNetCore.Crypto/Motte.AspNetCore.Crypto.csproj" />
+    <Project Path="src/Motte.AspNetCore.Scalar/Motte.AspNetCore.Scalar.csproj" />
+    <Project Path="src/Motte.EventBus.Abstractions/Motte.EventBus.Abstractions.csproj" />
+    <Project Path="src/Motte.EventBus.Local/Motte.EventBus.Local.csproj" />
+    <Project Path="src/Motte.Generators/Motte.Generators.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Motte.Core.Tests/Motte.Core.Tests.csproj" />
+  </Folder>
+  <Folder Name="/samples/">
+    <Project Path="src/Motte.Sample/Motte.Sample.csproj" />
+  </Folder>
+</Solution>

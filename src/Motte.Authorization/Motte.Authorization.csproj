@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Motte.Authorization</PackageId>
+    <Description>Permission policies, checkers, grant providers, and execution scopes for Motte.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Motte.Core\Motte.Core.csproj" />
+    <ProjectReference Include="..\Motte.Security\Motte.Security.csproj" />
+    <ProjectReference Include="..\Motte.Caching\Motte.Caching.csproj" />
+    <ProjectReference Include="..\Motte.MultiTenancy.Abstractions\Motte.MultiTenancy.Abstractions.csproj" />
+    <ProjectReference Include="..\Motte.Authorization.Abstractions\Motte.Authorization.Abstractions.csproj" />
+    <PackageReference Include="Microsoft.AspNetCore.Authorization" Version="11.0.0" />
+  </ItemGroup>
+</Project>

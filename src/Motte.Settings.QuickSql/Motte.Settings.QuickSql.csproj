@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Motte.Settings.QuickSql</PackageId>
+    <Description>QuickSql backed setting store for Motte.Settings.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Motte.Settings\Motte.Settings.csproj" />
+    <ProjectReference Include="..\Motte.QuickSql\Motte.QuickSql.csproj" />
+    <PackageReference Include="QuickSql.Core" Version="11.0.0" />
+  </ItemGroup>
+</Project>

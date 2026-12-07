@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Motte.AspNetCore</PackageId>
+    <Description>ASP.NET Core HTTP API generation, response, and exception handling for Motte.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\Motte.Core\Motte.Core.csproj" />
+    <ProjectReference Include="..\Motte.Generators\Motte.Generators.csproj" ReferenceOutputAssembly="false">
+      <PrivateAssets>all</PrivateAssets>
+    </ProjectReference>
+    <ProjectReference Include="..\Motte.Security\Motte.Security.csproj" />
+    <ProjectReference Include="..\Motte.MultiTenancy\Motte.MultiTenancy.csproj" />
+    <ProjectReference Include="..\Motte.Authorization.Abstractions\Motte.Authorization.Abstractions.csproj" />
+    <ProjectReference Include="..\Motte.Idempotency\Motte.Idempotency.csproj" />
+    <ProjectReference Include="..\Motte.Uow\Motte.Uow.csproj" />
+    <ProjectReference Include="..\Motte.Validation\Motte.Validation.csproj" />
+  </ItemGroup>
+  <Target Name="IncludeMotteGeneratorsInPackage" BeforeTargets="_GetPackageFiles">
+    <ItemGroup>
+      <None Include="$(MSBuildProjectDirectory)\..\Motte.Generators\bin\$(Configuration)\netstandard2.0\Motte.Generators.dll"
+            Pack="true"
+            PackagePath="analyzers/dotnet/cs"
+            Visible="false" />
+    </ItemGroup>
+  </Target>
+</Project>

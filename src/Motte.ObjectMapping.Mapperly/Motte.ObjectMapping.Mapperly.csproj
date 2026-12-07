@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Motte.ObjectMapping.Mapperly</PackageId>
+    <Description>Compile-time Mapperly integration for Motte object mapping.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The README is packed by Directory.Build.props, which prefers a project's own README over the
+         repository one; adding it here again collides at /README.md (NU5118). -->
+    <ProjectReference Include="..\Motte.ObjectMapping\Motte.ObjectMapping.csproj" />
+    <ProjectReference Include="..\Motte.Generators\Motte.Generators.csproj" ReferenceOutputAssembly="false">
+      <PrivateAssets>all</PrivateAssets>
+    </ProjectReference>
+    <!-- Compile and analyzer assets must flow to consumers so the package enables Mapperly generation. -->
+    <PackageReference Include="Riok.Mapperly" Version="4.3.1" ExcludeAssets="runtime" PrivateAssets="none" />
+  </ItemGroup>
+  <Target Name="IncludeMotteGeneratorsInPackage" BeforeTargets="_GetPackageFiles">
+    <ItemGroup>
+      <None Include="$(MSBuildProjectDirectory)\..\Motte.Generators\bin\$(Configuration)\netstandard2.0\Motte.Generators.dll"
+            Pack="true"
+            PackagePath="analyzers/dotnet/cs"
+            Visible="false" />
+    </ItemGroup>
+  </Target>
+</Project>

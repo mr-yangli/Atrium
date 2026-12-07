@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <PackageId>Atrium.Caching</PackageId>
-    <Description>Provider-neutral caching contracts for Atrium; the host chooses the provider.</Description>
-  </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\Atrium.Core\Atrium.Core.csproj" />
-  </ItemGroup>
-</Project>

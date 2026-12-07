@@ -1,0 +1,222 @@
+using Microsoft.Extensions.Options;
+using Motte.Authorization;
+using Motte.Id;
+using Motte.MultiTenancy;
+using Motte.Results;
+
+namespace Motte.Identity;
+
+/// <inheritdoc />
+public sealed class MotteRoleManager(
+    MotteIdentityDbContext db,
+    IOptions<MotteIdentityOptions> options,
+    IMotteIdGenerator ids,
+    ICurrentTenant currentTenant,
+    IMottePermissionCacheInvalidator cache) : IMotteRoleManager
+{
+    /// <inheritdoc />
+    public async ValueTask<MotteResult<MotteRole>> CreateAsync(
+        string name,
+        bool isStatic = false,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Trim().Length > 64)
+        {
+            return MotteResult<MotteRole>.Failure(
+                new MotteError("Identity.RoleNameInvalid", "A role name of at most 64 characters is required."));
+        }
+
+        var normalized = MotteIdentityText.Normalize(name);
+        if (await FindNormalizedAsync(normalized, cancellationToken).ConfigureAwait(false) is not null)
+        {
+            return MotteResult<MotteRole>.Failure(
+                new MotteError("Identity.RoleAlreadyExists", "That role already exists in this scope."));
+        }
+
+        var role = new MotteRole
+        {
+            Id = ids.NextId(),
+            OwnerKey = MotteUser.BuildOwnerKey(currentTenant.Id),
+            Name = name.Trim(),
+            NormalizedName = normalized,
+            IsStatic = isStatic,
+            ConcurrencyStamp = MotteIdentityText.RandomToken(options.Value.PasswordSaltSize),
+        };
+
+        db.Roles.Add(role);
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return MotteResult<MotteRole>.Success(role);
+    }
+
+    /// <summary>Finds a role by name within the ambient tenant.</summary>
+    public async ValueTask<MotteRole?> FindByNameAsync(string name, CancellationToken cancellationToken = default)
+        => await FindNormalizedAsync(MotteIdentityText.Normalize(name), cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<MotteRole>> ListAsync(CancellationToken cancellationToken = default)
+        => await db.Roles.OrderBy(static role => role.NormalizedName).ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+    /// <inheritdoc />
+    public async ValueTask<MotteResult> DeleteAsync(long roleId, CancellationToken cancellationToken = default)
+    {
+        var role = await db.Roles.Where(candidate => candidate.Id == roleId).FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (role is null)
+        {
+            return MotteResult.Failure(new MotteError("Identity.RoleNotFound", "The role was not found in this scope."));
+        }
+
+        if (role.IsStatic)
+        {
+            return MotteResult.Failure(
+                new MotteError("Identity.RoleIsStatic", "Static roles are referenced by seed data and policies."));
+        }
+
+        var memberships = await db.UserRoles
+            .Where(membership => membership.RoleId == roleId)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        foreach (var membership in memberships)
+        {
+            db.UserRoles.Remove(membership);
+        }
+
+        db.Roles.Remove(role);
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        // One tenant-wide invalidation covers every member of the deleted role. Invalidating each subject
+        // first would only repeat the same epoch bump and pattern scan for rows this sweep already removes.
+        await InvalidateTenantAsync(cancellationToken).ConfigureAwait(false);
+        return MotteResult.Success();
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<MotteResult> AddToRoleAsync(
+        long userId,
+        string roleName,
+        CancellationToken cancellationToken = default)
+    {
+        var user = await db.Users.Where(candidate => candidate.Id == userId).FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (user is null)
+        {
+            return UserNotFound();
+        }
+
+        var role = await FindNormalizedAsync(MotteIdentityText.Normalize(roleName), cancellationToken)
+            .ConfigureAwait(false);
+        if (role is null)
+        {
+            return MotteResult.Failure(new MotteError("Identity.RoleNotFound", "The role was not found in this scope."));
+        }
+
+        var existing = await db.UserRoles
+            .Where(membership => membership.UserId == userId && membership.RoleId == role.Id)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (existing is not null)
+        {
+            return MotteResult.Success();
+        }
+
+        db.UserRoles.Add(new MotteUserRole
+        {
+            Id = ids.NextId(),
+            OwnerKey = MotteUser.BuildOwnerKey(currentTenant.Id),
+            UserId = userId,
+            RoleId = role.Id,
+        });
+        await TouchUserAsync(user, cancellationToken).ConfigureAwait(false);
+        return MotteResult.Success();
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<MotteResult> RemoveFromRoleAsync(
+        long userId,
+        string roleName,
+        CancellationToken cancellationToken = default)
+    {
+        var user = await db.Users.Where(candidate => candidate.Id == userId).FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (user is null)
+        {
+            return UserNotFound();
+        }
+
+        var role = await FindNormalizedAsync(MotteIdentityText.Normalize(roleName), cancellationToken)
+            .ConfigureAwait(false);
+        if (role is null)
+        {
+            return MotteResult.Failure(new MotteError("Identity.RoleNotFound", "The role was not found in this scope."));
+        }
+
+        var memberships = await db.UserRoles
+            .Where(membership => membership.UserId == userId && membership.RoleId == role.Id)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        foreach (var membership in memberships)
+        {
+            db.UserRoles.Remove(membership);
+        }
+
+        await TouchUserAsync(user, cancellationToken).ConfigureAwait(false);
+        return MotteResult.Success();
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<string>> GetRoleNamesAsync(
+        long userId,
+        CancellationToken cancellationToken = default)
+    {
+        var roleIds = await db.UserRoles
+            .Where(membership => membership.UserId == userId)
+            .Select(static membership => membership.RoleId)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (roleIds.Count == 0)
+        {
+            return [];
+        }
+
+        return await db.Roles
+            .Where(role => roleIds.Contains(role.Id))
+            .OrderBy(static role => role.NormalizedName)
+            .Select(static role => role.Name)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    async ValueTask TouchUserAsync(MotteUser user, CancellationToken cancellationToken)
+    {
+        // Membership is a permission fact, so the stamp changes and refreshes must see it.
+        user.ConcurrencyStamp = MotteIdentityText.RandomToken(options.Value.PasswordSaltSize);
+        user.SecurityStamp = MotteIdentityText.RandomToken(options.Value.PasswordSaltSize);
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        // The stamp ends existing sessions, but the effective permission set is cached by subject, and a
+        // cached set survives a stamp rotation. Without this drop, removing someone from a role leaves
+        // every node answering with the old grants until the entry expires.
+        await InvalidateSubjectAsync(user.Id, cancellationToken).ConfigureAwait(false);
+    }
+
+    // A host without a wired cache still gets an invalidator: the contract owner registers a no-op default
+    // in its post phase, so identity writes never depend on the authorization implementation being present.
+    ValueTask InvalidateSubjectAsync(long userId, CancellationToken cancellationToken)
+        => cache.InvalidateUserAsync(
+            userId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            cancellationToken);
+
+    ValueTask InvalidateTenantAsync(CancellationToken cancellationToken)
+        => cache.InvalidateTenantAsync(currentTenant.Id, cancellationToken);
+
+    async ValueTask<MotteRole?> FindNormalizedAsync(string normalized, CancellationToken cancellationToken)
+        => string.IsNullOrEmpty(normalized)
+            ? null
+            : await db.Roles.Where(candidate => candidate.NormalizedName == normalized)
+                .FirstOrDefaultAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+    static MotteResult UserNotFound()
+        => MotteResult.Failure(new MotteError("Identity.UserNotFound", "The account was not found in this scope."));
+}

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Motte.EventBus.Local</PackageId>
+    <Description>In-process domain event dispatch bound to the unit of work.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Motte.Core\Motte.Core.csproj" />
+    <ProjectReference Include="..\Motte.Uow\Motte.Uow.csproj" />
+    <ProjectReference Include="..\Motte.EventBus.Abstractions\Motte.EventBus.Abstractions.csproj" />
+  </ItemGroup>
+</Project>
