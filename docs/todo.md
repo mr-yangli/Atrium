@@ -67,6 +67,7 @@
 已实测驳回的审查说法（不是待办，留此免得有人照“修”）：继承属性的 `[Required]` 确实会被校验；`CancellationToken` 没有被误绑定；软删除同时改写入路径而不只是读；重复设置名确实启动即失败；端点确实把 `RequestAborted` 传给了服务方法；仓内不存在 `[MotteDomainEventHandler(Order=n)]` 这颗特性。
 - [x] **已修（MySQL 建表被拒，原为高危）**：`MottePermissionGrant` 的四列唯一索引名 72 字符超 MySQL 的 64 上限，结构同步建到该索引即被库拒绝（活靶 2026-12-07 实测）。QuickSql 的 `[Index]` 不能自定义名、fluent 侧 `HasIndex(name, unique, members)` 能，但为一条索引引入「模块贡献 ModelConfiguration」那套机制不值，故把表名改为 `MotteGrant`（生成名降到 62），并加 **`MotteSchemaNamingTests` 全仓守卫**：按 QuickSql 的 `IX_<表>_<列…>` 规则扫所有带 `[Index]` 的实体，任何一条超 63（PG 上限，MySQL 是 64）当场红，顺带查两个实体撞同名表。修完 MySQL 活靶从「建表就炸」变全绿。
 - [x] **已结案，且不是框架缺陷（我上一轮记错了）**：PG 那条 `relation "motteidempotency" does not exist` 出自**测试自己的裸 SQL**（`SELECT COUNT(*) FROM MotteIdempotency` 未加引号，被 PG 折叠成小写）；改走 ORM 计数后 PG 全绿，框架发出的 DML 引号是对的。同类另一条 `Expected 2 Actual 1` 也是测试 bug：把 `SELECT COUNT(*)` 的结果集行数当成了标量值。留此记录是为了记住别把测试的错写成库的错。
+- [ ] **上游没把上限发出去**：QuickSql 源码里的 `IndexNaming`（超长生成名折成前缀 + 哈希）在本仓依赖的 **11.0.0 发布件里查不到**（`quicksql.abstractions.11.0.0.nupkg` 的 `lib/net11.0/QuickSql.Abstractions.dll` 无该类型，本地 `sql/` 树却已是 11.0.0 且含修复）。所以 `MotteGrant` 这个短表名不能回退成 `MottePermissionGrant`：等一颗真正带上限的 QuickSql 上架后再改，否则消费者又回到 MySQL 拒建那一版。核对方法记牢——**看发布件里的 DLL 有没有这个类型，别看仓库里的版本号**。
 - [ ] MySQL 的 DDL 隐式提交到底留什么半份，仍未有事实用例：活靶现已能建表，补一条「脚本中途失败后库里留下什么」的实测记录（§5.4 只写机制与后果，不写没测过的细节）。
 - [ ] 实现有界本地队列、RabbitMQ provider 及 Outbox/Inbox。
 - [ ] 接入 QuickJob Host、执行 scope 和 QuickSql 持久化适配。

@@ -11,7 +11,9 @@ namespace Motte.Identity;
 // comes to 72 characters, and MySQL caps identifiers at 64 — structure sync then fails while creating the
 // index, which is to say Motte.Identity could not be installed on MySQL at all (measured on a live target
 // on 2026-12-07). MotteGrant keeps the generated name at 62; MotteSchemaNamingTests fails the gate if a
-// future composite index overflows again.
+// future composite index overflows again. Upstream QuickSql gained a cap for exactly this (IndexNaming folds
+// an over-long name down with a hash suffix), but the published 11.0.0 assemblies do not contain it — so this
+// name stays short until a release that carries the cap ships, or every consumer returns to the rejection.
 [Table("MotteGrant")]
 [Index(nameof(OwnerKey), nameof(ProviderName), nameof(ResourceId), nameof(PermissionName), IsUnique = true)]
 public sealed class MottePermissionGrantRow : IEntity<long>, ICreationAudited, ITenantEntity
