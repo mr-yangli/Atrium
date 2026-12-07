@@ -23,7 +23,7 @@ dotnet add package Motte.QuickSql          # 持久层约定与工作单元
 dotnet add package Motte.AuditLogging
 dotnet add package Motte.Settings.QuickSql
 dotnet add package Motte.Caching.QuickRedis # 缓存 provider：由宿主选择
-dotnet add package QuickSql.Providers.Postgre     # 数据库驱动由应用侧自装
+dotnet add package QuickSql.Providers.PostgreSql  # 数据库驱动由应用侧自装
 ```
 
 包名与命名空间同名，都是一个词：装 `Motte.Identity`，写 `using Motte.Identity;`。首发 **1.0.0 已于 2026-12-08 上架**（二十七颗 `Motte.*`，发包口径与实测教训见 [`docs/architecture.md` §4.2](docs/architecture.md)）。
