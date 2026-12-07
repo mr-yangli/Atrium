@@ -312,6 +312,8 @@ BackgroundJobs.QuickSql -> BackgroundJobs.QuickJob + QuickSql
 
 读侧滞后实测：推送完成后第一轮 globalcdn 只有 1/27 返回 200，约七分钟后 27/27；而更早推的那颗曾 40 分钟仍 404。所以 404 在窗口内不构成失败判据，只有 `Conflict` + 内层哈希能定案。
 
+**这次发布留下的缺口**：二十七颗自身完好，但依赖面漏了一颗——`Motte.QuickSql`/`Motte.Identity`/`Motte.AuditLogging` 及下游共**七颗**引用 `QuickId 11.0.0`，而 QuickId 从未发布（画廊页面 404、globalcdn 404，本机 `_nupkgs/QuickId.11.0.0.nupkg` 是 net11.0 零依赖的成品）。哈希核对查不出这种缺口：它只看已上传的字节，不看依赖是否可解析，所以 §4.2 的定案证据要再加一条——**按 nuspec 逐颗把依赖 ID+版本探一遍 globalcdn**。两条出路，由发布方定：发 QuickId（一旦推上去 ID 就不可回收），或把 ID 生成收进 `Motte.Core` 再出 1.0.1。
+
 ## 5. 参考 ABP 的业务模块设计
 
 模块组织参考 [ABP 模块化设计](https://abp.io/docs/latest/framework/architecture/modularity/basics) 的核心思路：以独立模块封装能力、显式声明依赖、分离业务层与基础设施、通过模块生命周期组合成应用。HTTP API 命名参考 ABP 的 [Auto API Controllers](https://abp.io/docs/latest/framework/api-development/auto-controllers)：它是 `AspNetCore.Mvc`/`HttpApi` 集成中的 API 暴露能力，不是名为 `DynamicApi` 的独立 ABP 模块。Motte 采用 Minimal API endpoint 生成，故以 `Motte.AspNetCore.HttpApi` 命名，不照搬 `Mvc` 包名。这里只借鉴架构原则，不复制 ABP API、容器实现或完整框架范围；模块运行于同一个进程，不按模块拆成微服务。 逐个框架模块对应参考哪些 ABP 页面、借什么、明确不借什么，见 §5.7 对照表。

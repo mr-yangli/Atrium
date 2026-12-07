@@ -80,6 +80,7 @@
 - [ ] 为 API、QuickSql UoW、事件/队列和对象存储建立可重复基准与性能预算。
 - [ ] 验证 .NET 11 JIT 基线行为。trimming/AOT 兼容性属**预留 profile**，启用时再连同清单生成器、聚合入口与 publish 冒烟一起落地（§12.2）。
 - [x] 1.0.0 首发上架 nuget.org（2026-12-08，27 颗）：Release 零警零错 + 398 绿后**先提交再 pack**，逐颗推送全部 `Created`，重推 `Motte.Core` 得到 `Conflict` 证明服务端已收下，globalcdn 二十七颗 200 且包内 `lib/**/*.dll` SHA256 与本地全等。两个假信号记牢：`--skip-duplicate` 会把 409 算成退出码 0 的成功；key 从剪贴板读后经 bash 转一手会带进 `\r`，客户端就在 `X-NuGet-ApiKey` 上整批报"header 含换行"、**零次上传**（口径见 §4.2）。
+- [ ] **上架缺口**：七颗包（`Motte.QuickSql`/`Identity`/`AuditLogging`/`AspNetCore.AuditLogging`/`Authentication.Jwt`/`Idempotency.QuickSql`/`Settings.QuickSql`）依赖未发布的 `QuickId 11.0.0`，从 nuget.org 还原会在 QuickId 这一步 NU1101 失败。二选一：把 QuickId 也发上画廊（ID 推上去就不可回收，且预留状态照样只有推一颗才知道），或把雪花 ID 收进 `Motte.Core` 出 1.0.1（见 §4.2）。
 - [x] 可运行的 quick-start 示例：`src/Motte.Sample`（无需数据库/Redis/JWT 密钥，`dotnet run` 即起，含端点试用与说明）。
 - [ ] 模块开发指南（新增一个业务模块该写哪些文件、如何声明模块与种子/迁移）。
 - [ ] 完善配置参考（`Motte:*` 全节对照表）、升级/迁移说明和可观测性文档。
