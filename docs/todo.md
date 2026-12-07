@@ -84,4 +84,5 @@
 - [ ] **上架缺口**：七颗包（`Motte.QuickSql`/`Identity`/`AuditLogging`/`AspNetCore.AuditLogging`/`Authentication.Jwt`/`Idempotency.QuickSql`/`Settings.QuickSql`）依赖未发布的 `QuickId 11.0.0`，从 nuget.org 还原会在 QuickId 这一步 NU1101 失败。二选一：把 QuickId 也发上画廊（ID 推上去就不可回收，且预留状态照样只有推一颗才知道），或把雪花 ID 收进 `Motte.Core` 出 1.0.1（见 §4.2）。
 - [x] 可运行的 quick-start 示例：`src/Motte.Sample`（无需数据库/Redis/JWT 密钥，`dotnet run` 即起，含端点试用与说明）。
 - [ ] 模块开发指南（新增一个业务模块该写哪些文件、如何声明模块与种子/迁移）。
-- [ ] 完善配置参考（`Motte:*` 全节对照表）、升级/迁移说明和可观测性文档。
+- [x] 配置参考落地：`docs/configuration.md` 把 16 个选项类、96 个可调项按**实际生效的节名**列全（推导规则 `MotteJwtOptions → Motte:Jwt`，7 处显式 `SectionName` 里只有 `Motte:Caching:Redis` 与 `Motte:Settings:Options` 真的不同于推导结果），并写清"代码专属、配置里写了也不读"的那三类（`MotteMigrationOptions`、`MotteUnitOfWorkOptions`、`MottePasswordPolicy`）与每项的越界后果（全部 `ValidateOnStart`，如 `WorkerId` 0..1023、`AccessTokenLifetime` ≤1h、审计三类截断上限）。
+- [ ] 升级/迁移说明与可观测性文档（日志、指标、追踪的框架侧约定）。
