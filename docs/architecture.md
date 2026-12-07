@@ -304,7 +304,7 @@ BackgroundJobs.QuickSql -> BackgroundJobs.QuickJob + QuickSql
 
 首发 **1.0.0 / 2026-12-08 / 27 颗**（`src/*/*.csproj` 里可打包的颗数，含 `Motte.Generators`；`Motte.Sample` 与测试册不打包）。以下五条是这次发布实际踩出来的，不是设想：
 
-- **版本只写在 `Directory.Build.props` 的 `<Version>`**，各 csproj 只写 `PackageId` 与 `Description`；本仓**不打 git tag、也没有 CHANGELOG**（与 QuickSql 仓不同），发布历史以提交为准。
+- **版本只写在 `Directory.Build.props` 的 `<Version>`**，各 csproj 只写 `PackageId` 与 `Description`；本仓**不打 git tag**（与 QuickSql 仓不同）。发布说明走 `<PackageReleaseNotes>`，它引用 `$(Version)` 所以抄不动，真正会漏的是"发新版却忘了加 CHANGELOG 小节"——`MotteReleaseConsistencyTests` 钉住 props 版本 == `CHANGELOG.md` 顶部小节 == 说明引用版本属性，并且禁止任何 csproj 自带 `<Version>`。
 - **先提交、再打包**：nuspec 的 `<repository commit>` 取工作树状态，先 pack 后 commit 会让包自述一个不含该改动的 commit。打包门禁是 `dotnet build Motte.slnx -c Release --no-incremental` 零警零错 + 离线测试全绿。
 - **只认两个证据**：推送侧看 `PUT … Created`（收下）或 `Conflict`（该 ID+版本服务端已持有，即重推一颗就能反证上一轮成功）；读侧看 `https://globalcdn.nuget.org/packages/<id小写>.<版本>.nupkg` 返回 200 **且**包内 `lib/**/*.dll` 的 SHA256 与本地产物一致。外层字节数会多约 13 KB（入库时加的仓库 countersignature），不许按大小一致判失败。
 - **`--skip-duplicate` 会造假成功**：它把 409 打印成"包已存在"并以退出码 0 收工，所以批量脚本里不能同时用"跳过重复"和"按退出码计数"。
