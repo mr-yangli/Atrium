@@ -312,7 +312,9 @@ BackgroundJobs.QuickSql -> BackgroundJobs.QuickJob + QuickSql
 
 读侧滞后实测：推送完成后第一轮 globalcdn 只有 1/27 返回 200，约七分钟后 27/27；而更早推的那颗曾 40 分钟仍 404。所以 404 在窗口内不构成失败判据，只有 `Conflict` + 内层哈希能定案。
 
-**这次发布留下的缺口**：二十七颗自身完好，但依赖面漏了一颗——`Motte.QuickSql`/`Motte.Identity`/`Motte.AuditLogging` 及下游共**七颗**引用 `QuickId 11.0.0`，而 QuickId 从未发布（画廊页面 404、globalcdn 404，本机 `_nupkgs/QuickId.11.0.0.nupkg` 是 net11.0 零依赖的成品）。哈希核对查不出这种缺口：它只看已上传的字节，不看依赖是否可解析，所以 §4.2 的定案证据要再加一条——**按 nuspec 逐颗把依赖 ID+版本探一遍 globalcdn**。两条出路，由发布方定：发 QuickId（一旦推上去 ID 就不可回收），或把 ID 生成收进 `Motte.Core` 再出 1.0.1。
+**发布面的第二道核对（这次靠它抓到缺口）**：二十七颗自身字节完好，但按 nuspec 逐颗探依赖时发现 `QuickId 11.0.0` 根本不在画廊——`Motte.QuickSql`/`Motte.Identity`/`Motte.AuditLogging` 及下游共**七颗**因此还原失败（NU1101）。包内哈希比对查不出这种缺口，它只看已上传的字节，不看依赖是否可解析；**定案证据必须再加一条：按 nuspec 把每条依赖 ID+版本探一遍 globalcdn**。处置：`QuickId 11.0.0` 同日补发（推之前先审——Release 零警零错、自带 16 条用例全绿，重打的包与 11 月 13 日那颗内层 `QuickId.dll`/`QuickId.xml`/nuspec 逐文件 SHA256 相同，差的只是 zip 时间戳），第 22 轮（约 22 分钟）globalcdn 转 200 且内层哈希一致，此后 29 条依赖 **unresolvable=0**。`QuickId` 这个 ID 同样没被平台预留：全新 ID 是否可用，照旧只有推一颗才知道。
+
+没有采纳的另一条路是把雪花生成收进 `Motte.Core`——全仓只有 `src/Motte.QuickSql/QuickIdGenerator.cs` 一处用到它（`new SnowflakeIdGenerator(workerId)` + `NextId()`），收编代价其实很小，但那样框架就自带一套与 QuickId 同源的雪花实现，两个 epoch 一旦不同，跨系统的 id 语义就分叉了。
 
 同一条核对顺带抓到 README 写错了一颗包名：装 PostgreSQL 驱动是 `QuickSql.Providers.PostgreSql`，不是 `QuickSql.Providers.Postgre`（后者 404）。**给用户看的包名也必须探通**，工程目录名与包 ID 只差一个字母时，肉眼是查不出来的。
 

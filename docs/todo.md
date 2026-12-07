@@ -81,7 +81,7 @@
 - [ ] 为 API、QuickSql UoW、事件/队列和对象存储建立可重复基准与性能预算。
 - [ ] 验证 .NET 11 JIT 基线行为。trimming/AOT 兼容性属**预留 profile**，启用时再连同清单生成器、聚合入口与 publish 冒烟一起落地（§12.2）。
 - [x] 1.0.0 首发上架 nuget.org（2026-12-08，27 颗）：Release 零警零错 + 398 绿后**先提交再 pack**，逐颗推送全部 `Created`，重推 `Motte.Core` 得到 `Conflict` 证明服务端已收下，globalcdn 二十七颗 200 且包内 `lib/**/*.dll` SHA256 与本地全等。两个假信号记牢：`--skip-duplicate` 会把 409 算成退出码 0 的成功；key 从剪贴板读后经 bash 转一手会带进 `\r`，客户端就在 `X-NuGet-ApiKey` 上整批报"header 含换行"、**零次上传**（口径见 §4.2）。
-- [ ] **上架缺口**：七颗包（`Motte.QuickSql`/`Identity`/`AuditLogging`/`AspNetCore.AuditLogging`/`Authentication.Jwt`/`Idempotency.QuickSql`/`Settings.QuickSql`）依赖未发布的 `QuickId 11.0.0`，从 nuget.org 还原会在 QuickId 这一步 NU1101 失败。二选一：把 QuickId 也发上画廊（ID 推上去就不可回收，且预留状态照样只有推一颗才知道），或把雪花 ID 收进 `Motte.Core` 出 1.0.1（见 §4.2）。
+- [x] **上架缺口已结**：`QuickId 11.0.0` 于 2026-12-08 补发上架（发前审过：Release 零警零错、自带 16 用例全绿、重打球与旧球内层逐文件 SHA256 相同），第 22 轮 globalcdn 转 200 且内层哈希一致；此后 29 条依赖 `unresolvable=0`，七颗包的 NU1101 随之消失。留在仓里的规则是：**发布面核对必须按 nuspec 逐颗探依赖**，包内哈希比对查不出"依赖不存在"（见 §4.2）。
 - [x] 发布元数据补齐（随下一版生效，不动已上架的 1.0.0）：新建 `CHANGELOG.md`（顶部小节 = 当前版本）、`Directory.Build.props` 加 `<PackageReleaseNotes>`（引用 `$(Version)`，抄不动），并加 `MotteReleaseConsistencyTests` 三处门禁——props 版本 == CHANGELOG 顶部、说明必须走属性、任何 csproj 不得自带 `<Version>`。
 - [x] 可运行的 quick-start 示例：`src/Motte.Sample`（无需数据库/Redis/JWT 密钥，`dotnet run` 即起，含端点试用与说明）。
 - [x] 模块开发指南落地：`docs/module-guide.md`，按"一个模块最少要写的东西 / 不用写的东西 / 必须显式注册的时候"三段，覆盖模块类的空形态、会话与实体硬约定（雪花主键、`OwnerKey` 唯一索引、索引名 63 上限）、结构→脚本→种子三入口与各自坑、端点靠 `IApplicationService` 才生成、选项节名推导对业务类型不分 `Motte:` 组这件事。

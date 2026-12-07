@@ -99,7 +99,7 @@ app.Run();
 
 以下不是"没做完就藏着"，而是明确写下来的当前口径，细节见设计文档对应章节：
 
-- **1.0.0 有七颗暂时还原不了**：`Motte.QuickSql`、`Motte.Identity`、`Motte.AuditLogging`、`Motte.AspNetCore.AuditLogging`、`Motte.Authentication.Jwt`、`Motte.Idempotency.QuickSql`、`Motte.Settings.QuickSql` 都依赖 `QuickId 11.0.0`，而 QuickId 从没上过画廊（页面 404、globalcdn 404）。上架的 27 颗自身没问题（包内 DLL 哈希逐颗核对过），是这颗外部依赖缺位。修法二选一：发 QuickId，或把雪花 ID 收回框架内再出 1.0.1（见 §4.2）。
+- 实体主键由外部包 `QuickId` 分配（雪花），所以本框架的还原面横跨两家仓：`QuickId 11.0.0` 与二十七颗 `Motte.*` 同日上架，29 条依赖已逐颗探通。**发布面核对不能只比包内哈希**——哈希查不出"依赖不存在"这种缺口（见 §4.2）。
 - 注册只有反射式约定扫描这一条路径。AOT/裁剪是**预留 profile**：v1 不要求，也不作支持声明；启用时需连同源生成清单、跨程序集聚合与 publish 冒烟一起落地（§12.2）。
 - 结构同步只对齐实体契约；**需要脚本的变更走 `AddMotteSqlMigrations`**：嵌入资源版本化脚本 + 校验和，按目标库记录与重跑（§5.4）。MySQL 的 DDL 隐式提交，那条库上的脚本必须写成可重复执行。
 - 角色成员关系经 access token 声明进入权限判定，因此移除角色的最迟生效窗口是 access token 寿命；权限缓存另有代次化失效，但两者是独立的闸（§8）。
