@@ -707,6 +707,24 @@ public sealed class MotteAuditLoggingTests : IDisposable
         }
     }
 
+    [Fact]
+    public void DisableAuditingCoversEveryPlaceAnOperationIsDeclared()
+    {
+        // The endpoint generator reads the contract interface and the method on it; the implementation
+        // class is not visible to it at all. An attribute that cannot be applied to an interface leaves the
+        // documented "mark the service type" advice uncompilable, and a generator test that stubs the
+        // attribute cannot catch that — so the usage is checked against the real type here.
+        var usage = typeof(DisableMotteAuditingAttribute)
+            .GetCustomAttributesData()
+            .Single(static attribute => attribute.AttributeType == typeof(AttributeUsageAttribute));
+        var targets = (AttributeTargets)usage.ConstructorArguments[0].Value!;
+
+        Assert.True(targets.HasFlag(AttributeTargets.Interface), nameof(AttributeTargets.Interface));
+        Assert.True(targets.HasFlag(AttributeTargets.Method), nameof(AttributeTargets.Method));
+        Assert.True(targets.HasFlag(AttributeTargets.Parameter), nameof(AttributeTargets.Parameter));
+        Assert.True(targets.HasFlag(AttributeTargets.Property), nameof(AttributeTargets.Property));
+    }
+
     [DependsOn(typeof(MotteIdentityModule), typeof(MotteAuditLoggingModule), typeof(MotteMultiTenancyModule))]
     sealed class AuditHostModule : MotteModule;
 }

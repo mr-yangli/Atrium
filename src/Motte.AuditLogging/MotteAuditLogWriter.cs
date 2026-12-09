@@ -166,8 +166,12 @@ public sealed class MotteAuditLogWriter(
 
     /// <inheritdoc />
     ValueTask IMotteUnitOfWorkParticipant.SaveChangesAsync(CancellationToken cancellationToken)
-        // The unit of work saves participants before committing, so audit rows share the transaction.
-        => WriteAsync(MotteAuditResult.Success, statusCode: null, null, terminal: !_requestContext, cancellationToken);
+        // Never terminal. The unit of work saves participants more than once when a pre-commit callback
+        // produced writes, so a participant save that ended the operation would mint a second entry id and
+        // insert a second root row for one operation inside one boundary. The boundary decides when the
+        // operation is over — commit for a job, the middleware's completion for a request — and until then
+        // the row identity stays, so a later pass updates the row it already wrote.
+        => WriteAsync(MotteAuditResult.Success, statusCode: null, null, terminal: false, cancellationToken);
 
     /// <summary>
     /// Whether anything was recorded since the last write. A unit of work pass has nothing to commit when
@@ -651,5 +655,20 @@ public sealed class MotteAuditLogWriter(
     }
 
     static string? Truncate(string? value, int maximum)
-        => value is { Length: > 0 } && value.Length > maximum ? value[..maximum] : value;
+    {
+        if (value is not { Length: > 0 } || value.Length <= maximum)
+        {
+            return value;
+        }
+
+        // Cut before a surrogate pair, not through it: half an astral character is a question mark in the
+        // reader's font and an invalid UTF-16 sequence everywhere else, and the values being truncated are
+        // exactly the free-text ones (user agent, display name, stack frames).
+        if (char.IsHighSurrogate(value[maximum - 1]))
+        {
+            maximum--;
+        }
+
+        return value[..maximum];
+    }
 }

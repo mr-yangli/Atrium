@@ -371,6 +371,64 @@ public sealed class MotteApplicationEndpointGeneratorTests
     }
 
     [Fact]
+    public void Generator_ForwardsDisableAuditingOntoTheEndpointItGenerates()
+    {
+        // The audit middleware decides from endpoint metadata alone. A service that marked itself out of the
+        // audit trail would keep being captured — parameters and response body included — if the generator
+        // did not carry the declaration across.
+        const string source = """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            namespace Motte.AspNetCore.HttpApi
+            {
+                public interface IApplicationService { }
+                [AttributeUsage(AttributeTargets.Method)]
+                public sealed class MotteRouteAttribute(string method, string template) : Attribute
+                {
+                    public string Method { get; } = method;
+                    public string Template { get; } = template;
+                }
+            }
+
+            namespace Motte.AuditLogging
+            {
+                [AttributeUsage(AttributeTargets.Class | AttributeTargets.Interface | AttributeTargets.Method)]
+                public sealed class DisableMotteAuditingAttribute : Attribute { }
+            }
+
+            namespace Microsoft.AspNetCore.Mvc
+            {
+                [AttributeUsage(AttributeTargets.Parameter)]
+                public sealed class FromBodyAttribute : Attribute { }
+            }
+
+            namespace Demo
+            {
+                public sealed class Request { }
+                public interface IWriteService : Motte.AspNetCore.HttpApi.IApplicationService
+                {
+                    [Motte.AspNetCore.HttpApi.MotteRoute("POST", "/writes")]
+                    [Motte.AuditLogging.DisableMotteAuditing]
+                    Task<string> CreateAsync(
+                        [Microsoft.AspNetCore.Mvc.FromBody] Request request,
+                        CancellationToken cancellationToken);
+                }
+            }
+            """;
+
+        var result = RunGenerator(source).GetRunResult();
+        Assert.Empty(result.Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        var generatedSource = Assert.Single(result.Results.Single().GeneratedSources)
+            .SourceText.ToString();
+
+        Assert.Contains(
+            ".WithMetadata(new global::Motte.AuditLogging.DisableMotteAuditingAttribute());",
+            generatedSource);
+    }
+
+    [Fact]
     public void Generator_ReportsEmptyRateLimitPolicyName()
     {
         const string source = """

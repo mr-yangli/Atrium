@@ -62,7 +62,17 @@ public sealed class MotteAuditLogRecord : ITenantEntity
     /// <summary>Elapsed time from start to completion.</summary>
     public int DurationMilliseconds { get; set; }
 
-    /// <summary>Safe failure text; never a stack trace, connection string, or credential.</summary>
+    /// <summary>
+    /// The failure text the application supplied, capped and passed through
+    /// <see cref="IMotteAuditValueRedactor.SummarizeText"/>.
+    /// </summary>
+    /// <remarks>
+    /// A stack trace is a separate column behind its own switch, and this one is not: what lands here is the
+    /// message, which is as clean as whoever threw it wrote. Nothing scrubs a credential a library
+    /// interpolated into its own error text — an audit row is a copy of what the application knew. A host
+    /// that cannot keep that replaces <see cref="IMotteAuditValueRedactor"/>, which is the extension point
+    /// for exactly this.
+    /// </remarks>
     [StringLength(512)]
     public string? FailureMessage { get; set; }
 

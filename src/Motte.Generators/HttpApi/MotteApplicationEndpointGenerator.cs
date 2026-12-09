@@ -18,6 +18,7 @@ public sealed class MotteApplicationEndpointGenerator : IIncrementalGenerator
     private const string PayloadProtectionMetadataName = "Motte.AspNetCore.HttpApi.MottePayloadProtectionAttribute";
     private const string RateLimitMetadataName = "Motte.AspNetCore.HttpApi.MotteRateLimitAttribute";
     private const string IdempotentMetadataName = "Motte.AspNetCore.HttpApi.MotteIdempotentAttribute";
+    private const string DisableAuditingMetadataName = "Motte.AuditLogging.DisableMotteAuditingAttribute";
     private const string UnitOfWorkMetadataName = "Motte.AspNetCore.HttpApi.MotteUnitOfWorkAttribute";
     private const string FromRouteMetadataName = "Microsoft.AspNetCore.Mvc.FromRouteAttribute";
     private const string FromQueryMetadataName = "Microsoft.AspNetCore.Mvc.FromQueryAttribute";
@@ -856,6 +857,23 @@ public sealed class MotteApplicationEndpointGenerator : IIncrementalGenerator
             source.Append("        ")
                 .Append(localName)
                 .AppendLine(".WithMetadata(new global::Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute());");
+        }
+
+        // The audit middleware decides from endpoint metadata alone, so an application service marked
+        // [DisableMotteAuditing] would keep being captured in full — request parameters and response body
+        // included — unless the declaration is carried onto the endpoint it generates for. The type is
+        // referenced from the generated file only when the service actually used the attribute, so a host
+        // without the audit package never sees the name.
+        var disableAuditing = GetAttributes(endpoint.Method, DisableAuditingMetadataName).Count > 0
+            || GetAttributes(endpoint.ServiceType, DisableAuditingMetadataName).Count > 0
+            || (endpoint.Method.ContainingType is { } auditedDeclaringType
+                && !SymbolEqualityComparer.Default.Equals(auditedDeclaringType, endpoint.ServiceType)
+                && GetAttributes(auditedDeclaringType, DisableAuditingMetadataName).Count > 0);
+        if (disableAuditing)
+        {
+            source.Append("        ")
+                .Append(localName)
+                .AppendLine(".WithMetadata(new global::Motte.AuditLogging.DisableMotteAuditingAttribute());");
         }
     }
 
