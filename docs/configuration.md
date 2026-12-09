@@ -96,10 +96,10 @@
 | `PasswordMinLength` | `10` | >0 |
 | `PasswordRequireDigit` / `…Uppercase` / `…Lowercase` | `true` | 三类字符要求 |
 | `PasswordIterations` | `600000` | PBKDF2-SHA256 迭代数，**<1000 直接抛**；散列串内嵌迭代数，上调只影响下次改密 |
-| `PasswordSaltSize` | `16` | **8..64** 字节 |
+| `PasswordSaltSize` | `16` | **16..48** 字节——下限是 `RandomToken` 的入口校验，上限是 `SecurityStamp`/`ConcurrencyStamp` 那两列 64 字符能装下的 base64url 最大输入 |
 | `PasswordKeySize` | `32` | **16..64** 字节 |
 | `IsLockoutEnabled` | `true` | 连续失败锁账号 |
-| `MaxFailedAccessAttempts` | `5` | >0 |
+| `MaxFailedAccessAttempts` | `5` | >0；锁定窗口过期后计数清零，否则一次猜测就能永久锁死一个账号 |
 | `LockoutDuration` | `15m` | >0 |
 | `RefreshTokenLifetime` | `14d` | >0 |
 | `RefreshTokenSize` | `32` | 熵字节数，**≥16** |

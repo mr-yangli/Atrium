@@ -14,7 +14,7 @@
   <!-- 发布元数据集中在这里，各 csproj 只写 PackageId 与 Description：本框架 27 颗包同仓、同版本、
        同作者、同许可，逐颗重复一遍只会漂移。版本跟首发达成的口径走 1.0.0，之后按语义化版本递增。 -->
   <PropertyGroup>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Authors>YANGLI</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryType>git</RepositoryType>
@@ -23,7 +23,7 @@
     <PackageTags>motte;modular-monolith;aspnetcore;multitenancy;authorization;audit;quicksql</PackageTags>
     <!-- 发布说明引用 $(Version) 而不是写死号：写死的两份副本迟早漂，而 nuget.org 页面缺这一栏时用户只看得到版本号。
          MotteReleaseConsistencyTests 仍然钉住 props 版本与 CHANGELOG 顶部小节一致——那才是真正会漏的一步。 -->
-    <PackageReleaseNotes>Motte $(Version)：变更清单见 https://github.com/mr-yangli/Motte/blob/main/CHANGELOG.md ，发包口径与已知边界见 docs/architecture.md。</PackageReleaseNotes>
+    <PackageReleaseNotes>Motte $(Version)：变更清单见 https://github.com/mr-yangli/Motte/blob/main/CHANGELOG.md ，设计与已知边界见 https://github.com/mr-yangli/Motte/blob/main/docs/architecture.md 。</PackageReleaseNotes>
     <!-- README 打进每颗包，nuget.org 的说明页直接读它。项目自己带 README 时用项目的那份（Mapperly 的册子讲的是
          Mapperly 集成），否则退回仓库的那份；两份都落在 /README.md 会让 NuGet 以 NU5118 拒绝打包。tests 目录
          同样继承本文件，那里 IsPackable=false，条件判断是为了不让它因为找不到册子而报错。 -->

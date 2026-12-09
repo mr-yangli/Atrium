@@ -1,0 +1,3 @@
+# 与其余 QuickNet 仓同一条款：本仓索引里 462 个文件全是 LF，而开发机 core.autocrlf=true，
+# 少这一行时新加入的 CRLF 文件会被原样提交，之后换机器就是整文件重排。
+* text=auto eol=lf
