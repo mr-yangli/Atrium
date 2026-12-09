@@ -28,7 +28,7 @@ public sealed class MotteSettingManager(
     ICurrentTenant currentTenant,
     IConfiguration configuration,
     IOptions<MotteSettingsOptions> options,
-    IMotteCache? cache) : IMotteSettingManager
+    IMotteCache? cache = null) : IMotteSettingManager
 {
     const string CacheNamespace = "setting";
 
@@ -40,9 +40,9 @@ public sealed class MotteSettingManager(
     {
         var definition = definitions.Get(name);
         var key = CacheKey(definition);
-        if (cache is not null && CacheDuration > TimeSpan.Zero)
+        if (UseCache(definition))
         {
-            var cached = await cache.GetAsync<string>(key, cancellationToken).ConfigureAwait(false);
+            var cached = await cache!.GetAsync<string>(key, cancellationToken).ConfigureAwait(false);
             if (cached is not null)
             {
                 return cached.Value;
@@ -50,9 +50,9 @@ public sealed class MotteSettingManager(
         }
 
         var value = await ResolveAsync(definition, cancellationToken).ConfigureAwait(false);
-        if (cache is not null && CacheDuration > TimeSpan.Zero)
+        if (UseCache(definition))
         {
-            await cache.SetAsync(key, value, CacheDuration, cancellationToken).ConfigureAwait(false);
+            await cache!.SetAsync(key, value, CacheDuration, cancellationToken).ConfigureAwait(false);
         }
 
         return value;
@@ -231,8 +231,22 @@ public sealed class MotteSettingManager(
     string? SubjectId(MotteSettingDefinition definition)
         => definition.Scope == MotteSettingScope.User && currentUser.IsAuthenticated ? currentUser.Id : null;
 
+    // Name first, then the reader's scope pair. The order is what makes invalidation exact: a row at one
+    // level answers every reader that falls through to it, so the write has to be able to name all of those
+    // keys, and a prefix delete only cuts from the front of a key.
     string CacheKey(MotteSettingDefinition definition)
-        => $"{CacheNamespace}:t{currentTenant.Id?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "host"}:u{SubjectId(definition) ?? "-"}:{definition.Name}";
+        => $"{CacheNamespace}:{definition.Name}:{TenantSegment(currentTenant.Id)}:u{SubjectId(definition) ?? "-"}";
+
+    /// <summary>
+    /// Whether a definition's value may sit in the shared cache. A sensitive one never does: the store is
+    /// already the path that cannot be wrong, and a cached secret is a second copy of it in a place the
+    /// row-level masking does not govern.
+    /// </summary>
+    bool UseCache(MotteSettingDefinition definition)
+        => cache is not null && !definition.IsSensitive && CacheDuration > TimeSpan.Zero;
+
+    static string TenantSegment(long? tenantId)
+        => "t" + (tenantId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "host");
 
     TimeSpan CacheDuration => options.Value.CacheDuration;
 
@@ -247,10 +261,22 @@ public sealed class MotteSettingManager(
             return;
         }
 
-        // Drop every cached value for the affected scope pair. Names are suffixes of one prefix, so an
-        // override cannot leave a stale sibling behind.
-        await cache.RemoveByPrefixAsync(
-            $"{CacheNamespace}:t{tenantId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "host"}:u{userId ?? "-"}:",
-            cancellationToken).ConfigureAwait(false);
+        var name = $"{CacheNamespace}:{definition.Name}";
+        if (userId is not null)
+        {
+            // This row is read by exactly one subject in one tenant, so one key moves. A prefix would also
+            // match a subject whose identifier merely starts with this one, which is the "user:1 deletes
+            // user:10" mistake the key format exists to avoid.
+            await cache.RemoveAsync($"{name}:{TenantSegment(tenantId)}:u{userId}", cancellationToken)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        // A host row is the answer for every tenant and subject that has nothing closer, so changing it
+        // clears that name for all of them; a tenant row is only read inside that tenant, so its own prefix
+        // is enough. Cutting on the writer's own scope pair instead would leave every fall-through reader
+        // serving the old value until its entry expired.
+        var prefix = tenantId is null ? $"{name}:" : $"{name}:{TenantSegment(tenantId)}:";
+        await cache.RemoveByPrefixAsync(prefix, cancellationToken).ConfigureAwait(false);
     }
 }

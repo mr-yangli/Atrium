@@ -71,6 +71,22 @@ public sealed class MotteSettingsTests : IDisposable
 
 
     [Fact]
+    public void CacheParameterStaysOptionalInTheConstructorSense()
+    {
+        // The class documents a missing cache provider as "every read hits the store", and MS.DI only
+        // honors that for a parameter with a default value — a nullable-without-default one is still
+        // mandatory and the whole manager fails to activate (measured against 11.0.0: "Unable to resolve
+        // service for type ... while attempting to activate"). This guard is what keeps the two in step.
+        var parameter = typeof(MotteSettingManager)
+            .GetConstructors().Single()
+            .GetParameters().Single(static candidate =>
+                candidate.ParameterType == typeof(Motte.Caching.IMotteCache));
+
+        Assert.True(parameter.HasDefaultValue, "IMotteCache needs = null or the option is not optional.");
+        Assert.Null(parameter.DefaultValue);
+    }
+
+    [Fact]
     public void NamesDifferingOnlyByCaseAreRejected()
     {
         // MySQL and OceanBase fold case in their default collation, so admitting the pair would merge two

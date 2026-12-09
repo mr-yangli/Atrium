@@ -88,12 +88,25 @@ public sealed class LocalEventBus(
         }
 
         _scheduledAfterCommit = true;
-        unitOfWork.AddPostCommit(token => DrainAsync(_afterCommit, token));
+        unitOfWork.AddPostCommit(token => DrainAsync(_afterCommit, token, continueOnFailure: true));
         return ValueTask.CompletedTask;
     }
 
-    async ValueTask DrainAsync(Queue<object> queue, CancellationToken cancellationToken)
+    /// <param name="queue">The pending events, drained breadth-first.</param>
+    /// <param name="cancellationToken">Stops the drain between handlers.</param>
+    /// <param name="continueOnFailure">
+    /// Whether one handler's failure stops the rest of the queue. Pre-commit drains use <see langword="false"/>:
+    /// the transaction is still open and a handler that could not do its part must abort the commit. Post-commit
+    /// drains use <see langword="true"/>: the data is already durable, the work left in the queue is follow-up
+    /// (invalidation, notification), and skipping it silently because an unrelated handler threw is worse than
+    /// reporting that failure after everything else ran.
+    /// </param>
+    async ValueTask DrainAsync(
+        Queue<object> queue,
+        CancellationToken cancellationToken,
+        bool continueOnFailure = false)
     {
+        Exception? first = null;
         while (queue.Count > 0)
         {
             // Dequeue first: a handler that publishes appends behind the current batch rather than
@@ -102,8 +115,22 @@ public sealed class LocalEventBus(
             foreach (var handler in ResolveHandlers(current.GetType()))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                await handler.HandleAsync(current, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await handler.HandleAsync(current, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (continueOnFailure && exception is not OperationCanceledException)
+                {
+                    first ??= exception;
+                }
             }
+        }
+
+        if (first is not null)
+        {
+            // Reported, not swallowed: the unit of work logs it as a post-commit failure. Only the first is
+            // carried, which is the one that explains why the batch did not behave.
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(first).Throw();
         }
     }
 
