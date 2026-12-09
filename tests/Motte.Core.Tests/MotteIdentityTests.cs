@@ -124,8 +124,10 @@ public sealed class MotteIdentityTests : IDisposable
             Assert.Equal("Identity.InvalidCredentials", failed.Error.Code);
         }
 
+        // A wrong guess must not report the account's state: "locked" is proof the name exists, which is what
+        // the manager's contract forbids. The state is the answer to a correct password, below.
         var locked = await scope.User.ValidateCredentialsAsync("ADA", "wrong-password");
-        Assert.Equal("Identity.LockedOut", locked.Error.Code);
+        Assert.Equal("Identity.InvalidCredentials", locked.Error.Code);
         var user = await scope.User.FindByNameAsync("ada");
         Assert.NotNull(user!.LockoutEnd);
 
@@ -144,10 +146,87 @@ public sealed class MotteIdentityTests : IDisposable
     public async Task ValidateCredentials_DoesNotRevealWhetherAccountExists()
     {
         await using var scope = CreateScope(TenantOne);
+        var created = (await scope.User.CreateAsync("ada", "Password1234")).Value;
 
         var missing = await scope.User.ValidateCredentialsAsync("nobody", "Password1234");
 
         Assert.Equal("Identity.InvalidCredentials", missing.Error.Code);
+
+        // The account's state must answer a correct password, not a guess: locked and disabled each have
+        // their own code, and reaching them with a wrong password turns the endpoint into a name list.
+        for (var attempt = 0; attempt < 6; attempt++)
+        {
+            Assert.Equal(
+                "Identity.InvalidCredentials",
+                (await scope.User.ValidateCredentialsAsync("ada", "wrong-password")).Error.Code);
+        }
+
+        await scope.User.SetLockoutEndAsync(created.Id, null);
+        Assert.True((await scope.User.SetEnabledAsync(created.Id, isEnabled: false)).IsSuccess);
+        Assert.Equal(
+            "Identity.InvalidCredentials",
+            (await scope.User.ValidateCredentialsAsync("ada", "wrong-password")).Error.Code);
+        Assert.Equal(
+            "Identity.Disabled",
+            (await scope.User.ValidateCredentialsAsync("ada", "Password1234")).Error.Code);
+    }
+
+    [Fact]
+    public async Task LockoutWindowExpiryRestoresTheNormalFailureBudget()
+    {
+        await using var scope = CreateScope(TenantOne);
+        Assert.True((await scope.User.CreateAsync("ada", "Password1234")).IsSuccess);
+
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            await scope.User.ValidateCredentialsAsync("ada", "wrong-password");
+        }
+
+        Assert.Equal(
+            "Identity.LockedOut",
+            (await scope.User.ValidateCredentialsAsync("ada", "Password1234")).Error.Code);
+
+        // Lockout is a bounded penalty. If the counter stayed at the threshold once the window passed, a
+        // single guess per window would re-lock the account forever — and these endpoints are deliberately
+        // not rate limited, so the window is the only bound there is.
+        _clock.Advance(TimeSpan.FromMinutes(16));
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            Assert.Equal(
+                "Identity.InvalidCredentials",
+                (await scope.User.ValidateCredentialsAsync("ada", "wrong-password")).Error.Code);
+        }
+
+        var afterWindow = await scope.User.FindByNameAsync("ada");
+        Assert.NotNull(afterWindow);
+        Assert.False(afterWindow!.IsLockedOut(_clock.GetUtcNow().UtcDateTime));
+
+        // The fifth guess of the new window locks the account again — and the lock is what a correct
+        // password is told, never a guess.
+        Assert.False((await scope.User.ValidateCredentialsAsync("ada", "wrong-password")).IsSuccess);
+        Assert.True((await scope.User.FindByNameAsync("ada"))!.IsLockedOut(_clock.GetUtcNow().UtcDateTime));
+        Assert.Equal(
+            "Identity.LockedOut",
+            (await scope.User.ValidateCredentialsAsync("ada", "Password1234")).Error.Code);
+    }
+
+    [Fact]
+    public async Task LargestSaltSizeStillFitsTheStampColumnsItIsWrittenInto()
+    {
+        // PasswordSaltSize feeds SecurityStamp and ConcurrencyStamp, both 64-character columns, and the token
+        // is base64url of that many bytes. 48 is the largest input that fits; the option range stops there.
+        using var provider = BuildProvider(services => services
+            .Configure<MotteIdentityOptions>(options => options.PasswordSaltSize = 48));
+        using var tenantScope = provider.CreateScope();
+        using var tenant = tenantScope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(TenantOne);
+
+        var created = await tenantScope.ServiceProvider
+            .GetRequiredService<IMotteUserManager>()
+            .CreateAsync("ada", "Password1234");
+
+        Assert.True(created.IsSuccess, created.IsSuccess ? "created" : created.Error!.Code);
+        Assert.True(created.Value.SecurityStamp.Length <= 64, $"stamp length {created.Value.SecurityStamp.Length}");
+        Assert.True(created.Value.ConcurrencyStamp.Length <= 64, $"stamp length {created.Value.ConcurrencyStamp.Length}");
     }
 
     [Fact]

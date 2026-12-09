@@ -63,9 +63,13 @@ public sealed class MotteIdentityOptions
                 "PBKDF2 iterations below 1000 are not a defensible work factor.");
         }
 
-        if (PasswordSaltSize is < 8 or > 64 || PasswordKeySize is < 16 or > 64)
+        // Both ends of this range come from consumers, not from taste: MotteIdentityText.RandomToken refuses
+        // fewer than 16 bytes, and 48 is the largest input whose base64url form still fits the 64-character
+        // SecurityStamp / ConcurrencyStamp columns. A wider range passes ValidateOnStart and then fails on
+        // the first user created.
+        if (PasswordSaltSize is < 16 or > 48 || PasswordKeySize is < 16 or > 64)
         {
-            throw new ArgumentOutOfRangeException(null, "Password salt size must be 8..64 and key size 16..64 bytes.");
+            throw new ArgumentOutOfRangeException(null, "Password salt size must be 16..48 and key size 16..64 bytes.");
         }
 
         if (MaxFailedAccessAttempts < 1)

@@ -49,7 +49,11 @@ public sealed class MotteAuthApplicationService(
         return new MotteAuthTokenResponse(access.Token, access.ExpiresAtUtc, redeemed.Value.Token);
     }
 
-    /// <summary>Revokes the presented refresh token and rotates the account's security stamp.</summary>
+    /// <summary>
+    /// Revokes the presented refresh token only. Signing out one device must not end the other sessions of
+    /// the account; <see cref="IMotteUserManager.RenewSecurityStampAsync"/> is what does that, and a refresh
+    /// checks the stamp, so rotating it lands every lineage at once.
+    /// </summary>
     public async ValueTask LogoutAsync(MotteRefreshRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
