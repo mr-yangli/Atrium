@@ -98,6 +98,41 @@ public sealed class MottePipelineTests : IAsyncLifetime
         Assert.Contains("KnownProxies", failure.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ForwardedHeadersFromAnUnlistedLoopbackPeerAreIgnored()
+    {
+        // ASP.NET Core seeds its trust list with the loopback ranges, and a request from there is what a
+        // sidecar or an SSRF to the Kestrel port produces. Leaving the seed in place lets that caller pick
+        // the address the rate limiter, the anonymous idempotency partition, and the audit row all key on,
+        // while the configuration says only the named proxy is a peer.
+        var (client, _) = await StartAsync(static options =>
+        {
+            options.ForwardedHeaders.Enabled = true;
+            options.ForwardedHeaders.KnownProxies.Add("10.0.0.5");
+        });
+
+        using var message = new HttpRequestMessage(HttpMethod.Get, "/pipeline/who");
+        message.Headers.Add("X-Forwarded-For", "203.0.113.9");
+        using var response = await client.SendAsync(message, TestContext.Current.CancellationToken);
+
+        Assert.Equal(IPAddress.Loopback.ToString(), (await EchoAsync(response))[1]);
+    }
+
+    [Fact]
+    public async Task CorrelationIdSurvivesTheErrorEnvelope()
+    {
+        // The reason the id is echoed at all is that a failed request is the one a caller quotes, and the
+        // error writer resets the response before writing its envelope.
+        var (client, _) = await StartAsync();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/pipeline/fault");
+        request.Headers.Add("X-Correlation-Id", "corr-fail");
+
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal("corr-fail", Assert.Single(response.Headers.GetValues("X-Correlation-Id")));
+    }
+
     static readonly char[] Separator = ['|'];
 
     // The endpoint reports "correlation|address", the two facts the pipeline decides about a request.
@@ -131,6 +166,8 @@ public sealed class MottePipelineTests : IAsyncLifetime
             return HttpResults.Text(
                 $"{correlation.CorrelationId}|{context.Connection.RemoteIpAddress}");
         });
+        application.MapGet("/pipeline/fault", (HttpContext _) =>
+            throw new InvalidOperationException("the pipeline test faulted on purpose"));
         await application.StartAsync(TestContext.Current.CancellationToken);
         _hosts.Add(application);
         return application;

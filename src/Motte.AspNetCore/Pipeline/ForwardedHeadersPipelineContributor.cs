@@ -48,6 +48,12 @@ public sealed class ForwardedHeadersPipelineContributor : IMottePipelineContribu
 
         if (!settings.TrustAnyProxy)
         {
+            // The BCL defaults the list to the loopback ranges, and a sidecar or an SSRF to the Kestrel port
+            // arrives from there — so leaving them in place would let an unlisted peer set the address that
+            // the rate limiter, the anonymous idempotency partition, and the audit row all key on. The
+            // operator named the proxies; only those are peers.
+            options.KnownProxies.Clear();
+            options.KnownIPNetworks.Clear();
             foreach (var proxy in settings.KnownProxies)
             {
                 options.KnownProxies.Add(System.Net.IPAddress.Parse(proxy));

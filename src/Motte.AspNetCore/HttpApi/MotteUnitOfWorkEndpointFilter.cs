@@ -1,4 +1,3 @@
-using System.Data;
 using Motte.Authorization;
 using Motte.AspNetCore.Http;
 using Motte.Uow;
@@ -64,7 +63,7 @@ public sealed class MotteUnitOfWorkEndpointFilter(
 
         // A boundary the endpoint already has is joined; opening the first one is what this filter owns.
         var unitOfWork = ownsBoundary
-            ? await manager.BeginAsync(CreateOptions(metadata, settings, httpContext.Request.Method), cancellationToken)
+            ? await manager.BeginAsync(MotteUnitOfWorkRejection.ResolveBoundary(settings, httpContext), cancellationToken)
                 .ConfigureAwait(false)
             : manager.Current!;
 
@@ -93,42 +92,6 @@ public sealed class MotteUnitOfWorkEndpointFilter(
             }
         }
     }
-
-    /// <summary>
-    /// Resolves the boundary options for one request: the attribute wins, then the configured convention.
-    /// </summary>
-    static MotteUnitOfWorkOptions CreateOptions(
-        MotteUnitOfWorkAttribute? metadata,
-        MotteHttpApiOptions settings,
-        string httpMethod)
-    {
-        var isSafe = httpMethod is "GET" or "HEAD" or "OPTIONS";
-        var transaction = metadata?.Transaction ?? MotteUnitOfWorkTransaction.Inherited;
-        return new MotteUnitOfWorkOptions
-        {
-            IsTransactional = transaction switch
-            {
-                MotteUnitOfWorkTransaction.Enabled => true,
-                MotteUnitOfWorkTransaction.Disabled => false,
-                _ => settings.TransactionBehavior switch
-                {
-                    MotteUnitOfWorkTransactionBehavior.Enabled => true,
-                    MotteUnitOfWorkTransactionBehavior.Disabled => false,
-                    _ => !isSafe,
-                },
-            },
-            IsolationLevel = metadata is { } declared
-                ? ToIsolationLevel(declared.Isolation) ?? settings.IsolationLevel
-                : settings.IsolationLevel,
-        };
-    }
-
-    /// <summary>
-    /// Maps the declared level, whose values match <see cref="IsolationLevel"/> by design, so an unnamed
-    /// level leaves the configured one in place.
-    /// </summary>
-    static IsolationLevel? ToIsolationLevel(MotteUnitOfWorkIsolation isolation)
-        => isolation == MotteUnitOfWorkIsolation.Default ? null : (IsolationLevel)isolation;
 
     async ValueTask SettleAfterFailureAsync(
         HttpContext httpContext,

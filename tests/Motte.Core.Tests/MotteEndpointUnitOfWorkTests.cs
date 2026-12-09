@@ -144,6 +144,48 @@ public sealed class MotteEndpointUnitOfWorkTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task FaultInsideTheIdempotencyBoundaryRollsBackAndFreesTheKey()
+    {
+        // Storing a fault as the replayable answer would do two things at once: commit the write the
+        // endpoint made before it broke, and strand the caller on a replayed 5xx for the whole retention
+        // period. Neither is what a non-CommitOnRejection endpoint asked for.
+        using var first = new HttpRequestMessage(
+            HttpMethod.Post, "/api/endpoint-uow/idempotent-fault?name=idem-faulted&fault=true");
+        first.Headers.Add("Idempotency-Key", "probe-fault-1");
+        using var faulted = await _client.SendAsync(first, TestContext.Current.CancellationToken);
+
+        Assert.Equal(System.Net.HttpStatusCode.InternalServerError, faulted.StatusCode);
+        Assert.False(
+            await UserExistsAsync("idem-faulted"),
+            "a faulted idempotent request must not leave its write behind");
+
+        // Same key, different request. A claim that was kept — as a completed error or as an in-progress
+        // lease — answers this with 409; only a released key lets the caller try again.
+        using var retry = new HttpRequestMessage(
+            HttpMethod.Post, "/api/endpoint-uow/idempotent-fault?name=idem-retried&fault=false");
+        retry.Headers.Add("Idempotency-Key", "probe-fault-1");
+        using var second = await _client.SendAsync(retry, TestContext.Current.CancellationToken);
+
+        var echo = await ReadEchoAsync(second);
+        Assert.True(echo.HasBoundary, echo.ToString());
+        Assert.True(await UserExistsAsync("idem-retried"));
+    }
+
+    [Fact]
+    public async Task DeclaredUnitOfWorkOptionsReachTheIdempotencyBoundary()
+    {
+        // The middleware owns this boundary, so it has to read the same metadata the endpoint filter would.
+        // Otherwise [MotteUnitOfWork] on an idempotent endpoint is a declaration that changes nothing.
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/endpoint-uow/idempotent-loose");
+        request.Headers.Add("Idempotency-Key", "probe-loose-1");
+        using var response = await _client.SendAsync(request, TestContext.Current.CancellationToken);
+
+        var echo = await ReadEchoAsync(response);
+        Assert.True(echo.HasBoundary, echo.ToString());
+        Assert.False(echo.IsTransactional, echo.ToString());
+    }
+
+    [Fact]
     public async Task DeclaredIsolationReachesTheBoundaryThroughGeneratedMetadata()
     {
         var echo = await PostAsync("/api/endpoint-uow/declared");
@@ -294,6 +336,23 @@ public interface IEndpointProbeApplicationService : IApplicationService
     [MotteRoute("POST", "/api/endpoint-uow/unwrapped")]
     [MotteUnitOfWork(IsDisabled = true)]
     Task<EndpointBoundaryEcho> UnwrappedAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Writes, then faults, behind the idempotency middleware. The exception handler sits inside that
+    /// middleware, so what reaches it is the 5xx envelope the handler wrote rather than an exception.
+    /// </summary>
+    [MotteRoute("POST", "/api/endpoint-uow/idempotent-fault")]
+    [MotteIdempotent]
+    Task<EndpointBoundaryEcho> IdempotentFaultAsync(
+        [FromQuery] string name,
+        [FromQuery] bool fault,
+        CancellationToken cancellationToken);
+
+    /// <summary>An idempotent write that declares its own transaction choice.</summary>
+    [MotteRoute("POST", "/api/endpoint-uow/idempotent-loose")]
+    [MotteIdempotent]
+    [MotteUnitOfWork(Transaction = MotteUnitOfWorkTransaction.Disabled)]
+    Task<EndpointBoundaryEcho> IdempotentLooseAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -369,6 +428,24 @@ public sealed class EndpointProbeApplicationService(
 
     /// <inheritdoc />
     public Task<EndpointBoundaryEcho> UnwrappedAsync(CancellationToken cancellationToken) => Task.FromResult(Echo());
+
+    /// <inheritdoc />
+    public async Task<EndpointBoundaryEcho> IdempotentFaultAsync(
+        string name,
+        bool fault,
+        CancellationToken cancellationToken)
+    {
+        await CreateAsync(name, cancellationToken);
+        if (fault)
+        {
+            throw new InvalidOperationException("the probe faulted inside an idempotent boundary");
+        }
+
+        return Echo();
+    }
+
+    /// <inheritdoc />
+    public Task<EndpointBoundaryEcho> IdempotentLooseAsync(CancellationToken cancellationToken) => Task.FromResult(Echo());
 
     async Task CreateAsync(string name, CancellationToken cancellationToken)
     {

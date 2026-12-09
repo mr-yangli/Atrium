@@ -172,14 +172,21 @@ public sealed class MotteIdempotencyMiddleware(
                     IMotteUnitOfWork? unitOfWork = null;
                     if (manager is not null && manager.Current is null)
                     {
-                        unitOfWork = await manager.BeginAsync(cancellationToken: context.RequestAborted)
-                            .ConfigureAwait(false);
+                        // The boundary the endpoint declared, not the default: this middleware owns the
+                        // transaction here, so reading the same rule the filter would is the only way an
+                        // idempotent endpoint keeps its [MotteUnitOfWork] and Motte:HttpApi settings.
+                        var httpApi = context.RequestServices
+                            .GetService<IOptions<MotteHttpApiOptions>>()?.Value ?? new MotteHttpApiOptions();
+                        unitOfWork = await manager.BeginAsync(
+                            MotteUnitOfWorkRejection.ResolveBoundary(httpApi, context),
+                            cancellationToken: context.RequestAborted).ConfigureAwait(false);
                     }
 
                     Exception? endpointFailure = null;
+                    var claimHoldsResponse = false;
                     try
                     {
-                        await ExecuteAndStoreAsync(
+                        claimHoldsResponse = await ExecuteAndStoreAsync(
                             context,
                             partitionKey,
                             operation,
@@ -215,6 +222,21 @@ public sealed class MotteIdempotencyMiddleware(
                         {
                             await unitOfWork.DisposeAsync().ConfigureAwait(false);
                         }
+
+                        // Freed only after the boundary settled, never inside it: the claim row is written
+                        // outside the unit of work on purpose, so a delete issued while that transaction is
+                        // still open is discarded with it and the key stays claimed until the lease expires.
+                        if (!claimHoldsResponse)
+                        {
+                            await ReleaseQuietlyAsync(
+                                store,
+                                context,
+                                partitionKey,
+                                operation,
+                                idempotencyKey,
+                                acquisition.LeaseId,
+                                endpointFailure).ConfigureAwait(false);
+                        }
                     }
 
                     return;
@@ -249,7 +271,8 @@ public sealed class MotteIdempotencyMiddleware(
         }
     }
 
-    private async Task ExecuteAndStoreAsync(
+    /// <returns>Whether the claim now holds a replayable response; false means the caller must free the key.</returns>
+    private async Task<bool> ExecuteAndStoreAsync(
         HttpContext context,
         string partitionKey,
         string operation,
@@ -281,7 +304,7 @@ public sealed class MotteIdempotencyMiddleware(
                     StatusCodes.Status500InternalServerError,
                     "Idempotency.ResponseTooLarge",
                     "The endpoint response exceeds the configured idempotency limit.").ConfigureAwait(false);
-                return;
+                return false;
             }
 
             response.Body = originalBody;
@@ -295,7 +318,7 @@ public sealed class MotteIdempotencyMiddleware(
                     StatusCodes.Status500InternalServerError,
                     "Idempotency.UnsupportedResponse",
                     "The endpoint returned a response that cannot be replayed safely.").ConfigureAwait(false);
-                return;
+                return false;
             }
 
             if (responseBuffer.Length > settings.MaxResponseBodyBytes)
@@ -322,6 +345,26 @@ public sealed class MotteIdempotencyMiddleware(
             var body = buffer.AsSpan(0, checked((int)responseBuffer.Length)).ToArray();
             try
             {
+                // A server fault must not become the replayable answer. The exception handler sits inside
+                // this middleware, so a broken endpoint does not reach here as an exception — it arrives as
+                // the 5xx envelope that handler wrote. Storing it would strand the caller on a replayed
+                // failure for the whole retention period, and committing the boundary would persist whatever
+                // the endpoint wrote before it broke, which is exactly what an endpoint that did not ask for
+                // CommitOnRejection refused. The response is still delivered; only the claim is freed.
+                if (response.StatusCode >= StatusCodes.Status500InternalServerError)
+                {
+                    // Warning, not a second error: the handler that produced this envelope already logged
+                    // the exception at error level. What this line adds is the consequence the caller cannot
+                    // see — the write was rolled back and the key was given back.
+                    logger.LogWarning(
+                        "An idempotent endpoint failed with status {StatusCode}: the boundary was rolled back "
+                        + "and the claim released, so the key can be retried. TraceId: {TraceId}",
+                        response.StatusCode,
+                        context.TraceIdentifier);
+                    await WriteBufferedAsync(context, response, responseBuffer, originalBody, body).ConfigureAwait(false);
+                    return false;
+                }
+
                 var storedResponse = new MotteIdempotencyResponse(
                     response.StatusCode,
                     IsBodylessStatus(response.StatusCode) ? null : response.ContentType,
@@ -346,7 +389,7 @@ public sealed class MotteIdempotencyMiddleware(
                         "The idempotency store could not persist a completed response. TraceId: {TraceId}",
                         context.TraceIdentifier);
                     await WriteUnavailableAsync(context).ConfigureAwait(false);
-                    return;
+                    return false;
                 }
 
                 if (unitOfWork is not null)
@@ -365,27 +408,18 @@ public sealed class MotteIdempotencyMiddleware(
                             "The idempotency unit of work could not be committed. TraceId: {TraceId}",
                             context.TraceIdentifier);
                         await WriteUnavailableAsync(context).ConfigureAwait(false);
-                        return;
+                        return false;
                     }
                 }
 
-                SetContentLength(response, response.StatusCode, body.Length);
-                responseBuffer.Position = 0;
-                await responseBuffer.CopyToAsync(originalBody, context.RequestAborted).ConfigureAwait(false);
+                await WriteBufferedAsync(context, response, responseBuffer, originalBody, body)
+                    .ConfigureAwait(false);
+                return true;
             }
             finally
             {
                 CryptographicOperations.ZeroMemory(body);
             }
-        }
-        catch (Exception exception)
-        {
-            // Nothing completed, so there is nothing to replay. Free the key rather than making the client
-            // wait out a lease that no longer protects anything; the original exception is rethrown so the
-            // failure a caller sees is the endpoint's, not the release's.
-            await ReleaseQuietlyAsync(store, partitionKey, operation, idempotencyKey, leaseId, exception)
-                .ConfigureAwait(false);
-            throw;
         }
         finally
         {
@@ -399,11 +433,12 @@ public sealed class MotteIdempotencyMiddleware(
 
     async Task ReleaseQuietlyAsync(
         IMotteIdempotencyStore store,
+        HttpContext context,
         string partitionKey,
         string operation,
         string idempotencyKey,
         string leaseId,
-        Exception cause)
+        Exception? cause)
     {
         try
         {
@@ -413,13 +448,26 @@ public sealed class MotteIdempotencyMiddleware(
         catch (Exception releaseFailure)
         {
             // The key stays claimed until the lease expires, which is the old behaviour and strictly better
-            // than replacing the endpoint's exception with a storage error.
+            // than replacing the caller's failure with a storage error.
             logger.LogError(
                 releaseFailure,
-                "The idempotency claim could not be released after {Exception}. TraceId: {TraceId}",
-                cause.GetType().Name,
-                operation);
+                "The idempotency claim could not be released after {Cause}. TraceId: {TraceId}",
+                cause?.GetType().Name ?? "an incomplete response",
+                context.TraceIdentifier);
         }
+    }
+
+    /// <summary>Writes the buffered endpoint response to the caller without making it replayable.</summary>
+    static async Task WriteBufferedAsync(
+        HttpContext context,
+        HttpResponse response,
+        LimitedMemoryStream responseBuffer,
+        Stream originalBody,
+        byte[] body)
+    {
+        SetContentLength(response, response.StatusCode, body.Length);
+        responseBuffer.Position = 0;
+        await responseBuffer.CopyToAsync(originalBody, context.RequestAborted).ConfigureAwait(false);
     }
 
     private async Task ReplayAsync(HttpContext context, MotteIdempotencyResponse storedResponse)
@@ -436,9 +484,17 @@ public sealed class MotteIdempotencyMiddleware(
         }
 
         var response = context.Response;
+        // A replay replaces the response, which would drop the correlation id this request's own pipeline
+        // wrote — the value a caller quotes when it reports a replayed result, so it must survive the reset.
+        var correlation = response.Headers[CorrelationPipelineContributor.HeaderName];
         response.Clear();
         response.StatusCode = storedResponse.StatusCode;
         response.ContentType = storedResponse.ContentType;
+        if (!Microsoft.Extensions.Primitives.StringValues.IsNullOrEmpty(correlation))
+        {
+            response.Headers[CorrelationPipelineContributor.HeaderName] = correlation;
+        }
+
         foreach (var header in storedResponse.Headers)
         {
             if (ReplayableHeaders.Contains(header.Key, StringComparer.OrdinalIgnoreCase))

@@ -139,10 +139,14 @@ public sealed class MotteHttpResilienceTests
         Assert.Equal(System.Net.HttpStatusCode.InternalServerError, oversizedResponse.StatusCode);
         using var responseError = await JsonDocument.ParseAsync(await oversizedResponse.Content.ReadAsStreamAsync());
         Assert.Equal("Idempotency.ResponseTooLarge", responseError.RootElement.GetProperty("code").GetString());
-        Assert.Equal(System.Net.HttpStatusCode.Conflict, retryResponse.StatusCode);
+
+        // Nothing was stored, so the claim is handed back rather than held for the lease: an over-limit
+        // response is not a result, and keeping the key would answer this caller's next attempt with a
+        // confusing 409 instead of the real "still too large". docs/architecture.md §7 states the release.
+        Assert.Equal(System.Net.HttpStatusCode.InternalServerError, retryResponse.StatusCode);
         using var retryError = await JsonDocument.ParseAsync(await retryResponse.Content.ReadAsStreamAsync());
-        Assert.Equal("Idempotency.InProgress", retryError.RootElement.GetProperty("code").GetString());
-        Assert.Equal(1, application.Services.GetRequiredService<TestResilienceApplicationService>().LargeInvocationCount);
+        Assert.Equal("Idempotency.ResponseTooLarge", retryError.RootElement.GetProperty("code").GetString());
+        Assert.Equal(2, application.Services.GetRequiredService<TestResilienceApplicationService>().LargeInvocationCount);
     }
 
     private static async Task<WebApplication> StartApplicationAsync(

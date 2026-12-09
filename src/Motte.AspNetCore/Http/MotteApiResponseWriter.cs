@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Motte.AspNetCore.Http;
 
@@ -45,6 +46,18 @@ public static class MotteApiResponseWriter
         response.Clear();
         response.StatusCode = statusCode;
         response.Headers.CacheControl = "no-store";
+
+        // The correlation id is the one value a caller needs precisely when the body is an error, and a
+        // response reset is exactly what drops it: this writer clears, and the ASP.NET Core exception
+        // handler clears before it even reaches here. So it is taken from the ambient provider rather than
+        // read back off a response that may no longer carry it. Hosts without the correlation step resolve
+        // nothing and get nothing.
+        var correlation = httpContext.RequestServices?.GetService<Motte.Security.IMotteCorrelationIdProvider>()?.CorrelationId;
+        if (!string.IsNullOrEmpty(correlation))
+        {
+            response.Headers[CorrelationPipelineContributor.HeaderName] = correlation;
+        }
+
         configureHeaders?.Invoke(response.Headers);
         await response.WriteAsJsonAsync(
             new MotteApiEnvelope<object?>(

@@ -15,8 +15,9 @@ namespace Motte.AspNetCore;
 /// </para>
 /// <para>
 /// The response header is written before anything is sent, so the client can quote an id for a request that
-/// failed without a body, and an unhandled failure still carries it because this sits outside the exception
-/// handler.
+/// failed without a body. It survives the failure even though the error path resets the response:
+/// <see cref="Motte.AspNetCore.Http.MotteApiResponseWriter"/> writes it from this provider instead of
+/// relying on the header set here, which the exception handler clears before that point.
 /// </para>
 /// </remarks>
 public sealed class CorrelationPipelineContributor : IMottePipelineContributor
