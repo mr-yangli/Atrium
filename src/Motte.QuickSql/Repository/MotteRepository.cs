@@ -143,7 +143,13 @@ public class MotteRepository<TDbContext, TEntity, TKey>(
         // a row where the caller meant an edit, and both are worse than this exception.
         Set().Entry(entity);
         Enlist();
-        Set().Update(entity);
+
+        // Deliberately no Set().Update(entity): that marks *every* column dirty, so a caller holding a row
+        // read before another scope changed a different column would write that other column back to its
+        // stale value, and nothing stops it — the WHERE carries the key and the filters, and a row without a
+        // declared concurrency token has no value to compare. Saving on the snapshot instead writes only the
+        // columns this caller actually changed, which is also what MotteDbContext promises the audit change
+        // rows: one entry per changed column rather than a whole-row dump per call.
         await SaveAsync(autoSave, cancellationToken).ConfigureAwait(false);
         return entity;
     }

@@ -84,6 +84,15 @@ public sealed class MotteQuickSqlIdempotencyStore(
                     .Set(record => record.LeaseId, leaseId)
                     .Set(record => record.Status, MotteIdempotencyRecord.InProgress)
                     .Set(record => record.ExpiresAt, expires)
+
+                    // Back to in progress means the previous round's answer goes too. A row claiming to be
+                    // running while still carrying a stored response and a completion time contradicts what
+                    // MotteIdempotencyRecord says those columns mean.
+                    .Set(record => record.CompletedAt, (DateTime?)null)
+                    .Set(record => record.ResponseStatus, 0)
+                    .Set(record => record.ResponseContentType, (string?)null)
+                    .Set(record => record.ResponseBody, (byte[]?)null)
+                    .Set(record => record.ResponseHeaders, "{}")
                     .Where(record => record.Id == id && record.LeaseId == existing!.LeaseId)
                     .ExecuteAffrowsAsync(cancellationToken).ConfigureAwait(false);
                 if (affected > 0)

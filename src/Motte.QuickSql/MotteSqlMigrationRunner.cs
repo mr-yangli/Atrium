@@ -107,8 +107,10 @@ public sealed class MotteSqlMigrationRunner(
         await orm.Insert(new MotteSqlMigrationRun
         {
             Id = Key(contributor, migration.Version),
-            Contributor = Truncate(contributor, 128),
-            Version = Truncate(migration.Version, 64),
+            // Not truncated: Order refused anything longer than these columns, and the next run looks the row
+            // up by these two strings.
+            Contributor = contributor,
+            Version = migration.Version,
             Name = Truncate(migration.Name, 256),
             Checksum = migration.Checksum,
             AppliedAt = started.UtcDateTime,
@@ -144,8 +146,24 @@ public sealed class MotteSqlMigrationRunner(
                 + "the identity of a script; two scripts cannot share it.");
         }
 
+        // Contributor and version are how the next run finds its own row back, and both columns are bounded.
+        // Truncating them on the way in would store a value that matches nothing: the following run would not
+        // recognise its history, re-apply the script, and then collide with the primary key computed from the
+        // untruncated pair — a database stuck with no way forward except by hand. Refusing at the source is
+        // the only ordering that leaves the history trustworthy.
+        if (contributor.Name.Length > ContributorLength || migrations.Any(static m => m.Version.Length > VersionLength))
+        {
+            throw new MotteSqlMigrationException(
+                "SQL migration contributor '" + contributor.Name + "' uses an identifier longer than the "
+                + $"{ContributorLength}-character contributor or {VersionLength}-character version column. Shorten the "
+                + "contributor name or the script version; the recorded row has to match the script that wrote it.");
+        }
+
         return [.. migrations.OrderBy(static migration => migration.Version, VersionComparer.Instance)];
     }
+
+    const int ContributorLength = 128;
+    const int VersionLength = 64;
 
     static Dictionary<string, MotteSqlMigrationRun> Index(IEnumerable<MotteSqlMigrationRun> recorded, string contributor)
     {

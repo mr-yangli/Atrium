@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
+using QuickSql.Metadata;
 using Motte.Data;
 
 namespace Motte.QuickSql;
@@ -16,8 +17,13 @@ namespace Motte.QuickSql;
 public sealed class MotteRetentionLease
 {
     /// <summary>What the lease guards, which is the only key this table needs.</summary>
+    // Declared twice, as on the other string-keyed framework tables: [MaxLength] is the validation meaning,
+    // [QuickColumn(Length)] is the layer the primary-key DDL path reads. With the annotation alone MySQL
+    // receives "Name TEXT NOT NULL … PRIMARY KEY (Name)" and refuses the CREATE (docs/todo.md, live targets
+    // 2026-12-07), which would leave this table unbuildable in exactly the deployments that need it.
     [Key]
     [MaxLength(64)]
+    [QuickColumn(IsIdentity = TriState.No, Length = 64)]
     public string Name { get; set; } = string.Empty;
 
     /// <summary>Per-instance token chosen when the lease was taken, so a late release cannot free a lease another instance now holds.</summary>

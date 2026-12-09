@@ -37,8 +37,18 @@ public static class MotteDbMigrator
         var schemaSynced = false;
         if (settings.SyncSchema)
         {
-            await MotteQuickSqlSchema.SyncStructureAsync(services, cancellationToken).ConfigureAwait(false);
-            schemaSynced = true;
+            // One pass per target rather than one per run: the connection is chosen from the ambient tenant
+            // while the scoped ORM is built, so a single host-side pass leaves every DatabasePerTenant tenant
+            // without the tables that the next two steps expect, and their failure reads like a data bug.
+            // Same ordering as seeding — apply the tenant, then resolve.
+            foreach (var target in await ResolveTargetsAsync(services, settings, cancellationToken)
+                .ConfigureAwait(false))
+            {
+                using var scope = services.CreateScope();
+                using var tenant = scope.ServiceProvider.GetService<ICurrentTenant>()?.Change(target);
+                await MotteQuickSqlSchema.SyncStructureAsync(services, cancellationToken).ConfigureAwait(false);
+                schemaSynced = true;
+            }
         }
 
         // Scripts first, seeds second: a seed that writes into a column some script still has to add fails

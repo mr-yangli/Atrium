@@ -40,12 +40,18 @@ public sealed class EmbeddedSqlMigrationContributor(Assembly assembly, string fo
     /// <inheritdoc />
     public IReadOnlyList<MotteSqlMigration> GetMigrations()
     {
-        var prefix = $".{folder}.";
+        // The folder has to be a whole dotted segment, at the front as well as in the middle: an assembly
+        // built with an empty root namespace names its resources "Migrations.0001__x.sql", and anchoring on
+        // ".Migrations." alone drops every script there without a word of complaint — the worst way for a
+        // migration list to be wrong, because the run reports success.
+        var segment = folder + ".";
         var migrations = new List<MotteSqlMigration>();
         foreach (var resourceName in assembly.GetManifestResourceNames())
         {
+            var at = resourceName.IndexOf(segment, StringComparison.Ordinal);
             if (!resourceName.EndsWith(".sql", StringComparison.OrdinalIgnoreCase)
-                || resourceName.IndexOf(prefix, StringComparison.Ordinal) < 0)
+                || at < 0
+                || (at != 0 && resourceName[at - 1] != '.'))
             {
                 continue;
             }

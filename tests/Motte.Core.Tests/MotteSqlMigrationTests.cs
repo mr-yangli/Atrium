@@ -162,6 +162,14 @@ public sealed class MotteSqlMigrationTests : IDisposable
         Assert.Equal(
             ["SELECT  1"],
             MotteSqlScript.SplitStatements("SELECT /* a; b */ 1;"));
+        // It is removed with a space rather than with nothing: a comment can sit between two tokens with no
+        // whitespace on either side, and dropping it there welds SELECT to 1.
+        Assert.Equal(
+            ["SELECT 1", "SELECT 2"],
+            MotteSqlScript.SplitStatements("SELECT/* a */1;SELECT 2"));
+        Assert.Equal(
+            ["SELECT 1"],
+            MotteSqlScript.SplitStatements("/* leading */ SELECT 1"));
         Assert.Equal([], MotteSqlScript.SplitStatements("  ;  ;\n"));
     }
 

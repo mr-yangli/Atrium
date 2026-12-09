@@ -75,6 +75,13 @@ public static class MotteSqlScript
                 }
 
                 index++;
+
+                // Replaced by a space, not by nothing: the comment sits between tokens, and dropping it
+                // entirely welds them together — "SELECT/* c */1" would leave the server parsing SELECT1.
+                if (builder.Length == 0 || !char.IsWhiteSpace(builder[^1]))
+                {
+                    builder.Append(' ');
+                }
                 continue;
             }
 

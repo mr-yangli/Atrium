@@ -215,6 +215,37 @@ public sealed class MotteRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task UpdateWritesOnlyTheColumnsTheCallerChanged()
+    {
+        long id;
+        using (var seed = _provider.CreateScope())
+        {
+            id = (await Scope(seed)
+                .InsertAsync(New("shared"), autoSave: true, TestContext.Current.CancellationToken)).Id;
+        }
+
+        // Two scopes edit different columns of one row. Marking every column dirty — what Update(entity)
+        // does to an already-tracked instance — would write the other column back to the value this scope
+        // happened to read, and nothing would surface it: no concurrency token, no error, just a lost
+        // update. Saving on the snapshot keeps each writer inside its own change.
+        using (var left = _provider.CreateScope())
+        using (var right = _provider.CreateScope())
+        {
+            var leftDoc = await Scope(left).GetAsync(id, TestContext.Current.CancellationToken);
+            var rightDoc = await Scope(right).GetAsync(id, TestContext.Current.CancellationToken);
+            leftDoc.Note = "left";
+            rightDoc.Title = "renamed";
+            await Scope(left).UpdateAsync(leftDoc, autoSave: true, TestContext.Current.CancellationToken);
+            await Scope(right).UpdateAsync(rightDoc, autoSave: true, TestContext.Current.CancellationToken);
+        }
+
+        using var witness = _provider.CreateScope();
+        var stored = await Scope(witness).GetAsync(id, TestContext.Current.CancellationToken);
+        Assert.Equal("renamed", stored.Title);
+        Assert.Equal("left", stored.Note);
+    }
+
+    [Fact]
     public async Task UpdateOfADetachedInstanceRefusesInsteadOfWritingNothing()
     {
         using var scope = _provider.CreateScope();
@@ -316,6 +347,9 @@ public sealed class RepoDoc : IEntity<long>, IFullAudited, ITenantEntity
     public long? TenantId { get; set; }
 
     public string Title { get; set; } = "";
+
+    /// <summary>A second writable column, so one test can prove a writer only writes what it changed.</summary>
+    public string? Note { get; set; }
 
     public bool IsDeleted { get; set; }
 
