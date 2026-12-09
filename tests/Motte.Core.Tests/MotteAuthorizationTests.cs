@@ -100,6 +100,54 @@ public sealed class MotteAuthorizationTests
     }
 
     [Fact]
+    public async Task UserInvalidationRetriesADecisionWrittenUnderAnotherTenant()
+    {
+        // The hole: a subject's cached decision was keyed on its tenant's epoch only, so revoking from a
+        // scope that is not that tenant's — a host maintenance job, work inside a cross-tenant session —
+        // swept the keys but moved no counter the readers of tenant 7 consult. A decision computed before
+        // the call, arriving after it, was therefore written back under a token still in use and kept the
+        // revoked permission for the whole cache lifetime. The subject's own generation is the counter that
+        // every one of its keys reads, in whichever tenant it was written.
+        var cache = new MotteTestCache();
+        var permissions = new MottePermissionCache(
+            cache,
+            new Microsoft.Extensions.Options.OptionsWrapper<MotteAuthorizationOptions>(
+                new MotteAuthorizationOptions()));
+        var token = TestContext.Current.CancellationToken;
+
+        var stateBefore = await permissions.GetStateAsync(7, "user-9", token);
+        await permissions.SetAsync(
+            7,
+            "user-9",
+            stateBefore,
+            new HashSet<string>(StringComparer.Ordinal) { Manage },
+            token);
+        Assert.NotNull(await permissions.GetAsync(7, "user-9", stateBefore, token));
+
+        await permissions.InvalidateUserAsync("user-9", token);
+
+        var stateAfter = await permissions.GetStateAsync(7, "user-9", token);
+        Assert.NotEqual(stateBefore, stateAfter);
+
+        // The late write from the pre-revocation computation is unreachable: readers ask with the new token,
+        // and nothing is stored under it.
+        await permissions.SetAsync(
+            7,
+            "user-9",
+            stateBefore,
+            new HashSet<string>(StringComparer.Ordinal) { Manage },
+            token);
+        Assert.Null(await permissions.GetAsync(7, "user-9", stateAfter, token));
+
+        // A tenant's own epoch still moves for its own sweep, and other subjects keep their cached answers:
+        // invalidating one subject must not empty the tenant.
+        var peer = await permissions.GetStateAsync(7, "user-10", token);
+        await permissions.InvalidateUserAsync("user-9", token);
+        Assert.Equal(peer, await permissions.GetStateAsync(7, "user-10", token));
+        Assert.NotEqual(peer, await permissions.GetStateAsync(7, "user-9", token));
+    }
+
+    [Fact]
     public async Task PermissionChecker_BatchesProvidersCachesAndHonorsDenials()
     {
         var store = new TestGrantStore();
@@ -281,6 +329,40 @@ public sealed class MotteAuthorizationTests
     }
 
     [Fact]
+    public async Task ExecutionScopeHandsOutAProviderBuiltInsideTheDeclaredTenant()
+    {
+        // A tenant on its own database is routed while that scope's ORM is built, so a provider inherited
+        // from the caller may already be pointing at the database that was ambient beforehand, and the work
+        // writes to the wrong one while the tenant filter stamps the intended one. The overload that hands a
+        // provider over creates the scope inside the tenant, which is the only ordering right by construction.
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.Configure<MotteMultiTenancyOptions>(options => options.Tenants.Add(
+            new TenantDefinition { Id = TenantId, Key = "acme", Name = "Acme" }));
+        services.AddMotteApplication<AuthorizationHostModule>();
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var runner = scope.ServiceProvider.GetRequiredService<IMotteExecutionScope>();
+
+        await runner.RunAsync(
+            new MotteExecutionPrincipal("job-user", "Job", ["manager"]),
+            TenantId,
+            (scopeServices, cancellationToken) =>
+            {
+                Assert.False(ReferenceEquals(scopeServices, scope.ServiceProvider), "the action gets its own scope");
+                Assert.Equal("job-user", scopeServices.GetRequiredService<ICurrentUser>().Id);
+                Assert.Equal(TenantId, scopeServices.GetRequiredService<ICurrentTenant>().Id);
+                cancellationToken.ThrowIfCancellationRequested();
+                return ValueTask.CompletedTask;
+            },
+            TestContext.Current.CancellationToken);
+
+        // Neither the subject nor the tenant outlives the scope it was declared for.
+        Assert.Null(scope.ServiceProvider.GetRequiredService<ICurrentUser>().Id);
+        Assert.Null(scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Id);
+    }
+
+    [Fact]
     public async Task ExecutionScope_UsesDeclaredPrincipalAndTenantThenRestoresThePreviousFlow()
     {
         var services = new ServiceCollection();
@@ -357,6 +439,37 @@ public sealed class MotteAuthorizationTests
             Assert.True(currentUser.IsInRole("reader"));
             Assert.False(currentUser.IsInRole("manager"));
         }
+    }
+
+    [Fact]
+    public void ExecutionPrincipalNeitherPinsNorLeaksWithinOneScope()
+    {
+        // The identity cache keyed on the request principal alone, so a scope that read the subject before
+        // the host declared one kept answering with the earlier subject: the job principal never applied,
+        // and — read the other way round — a job that read first kept answering for the rest of the scope
+        // after its own scope had ended. Both directions are permission and audit attribution.
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddMotteApplication<WebHostModule>();
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var execution = scope.ServiceProvider.GetRequiredService<IMotteExecutionContext>();
+        var accessor = scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>();
+        var currentUser = scope.ServiceProvider.GetRequiredService<ICurrentUser>();
+
+        accessor.HttpContext = new DefaultHttpContext();
+        Assert.False(currentUser.IsAuthenticated);
+        Assert.Null(currentUser.Id);
+
+        using (execution.Set(new MotteExecutionPrincipal("job-user", "Job", ["manager"])))
+        {
+            Assert.Equal("job-user", currentUser.Id);
+            Assert.True(currentUser.IsInRole("manager"));
+        }
+
+        Assert.False(currentUser.IsAuthenticated);
+        Assert.Null(currentUser.Id);
+        Assert.False(currentUser.IsInRole("manager"));
     }
 
     static ServiceProvider BuildProvider(IPermissionGrantStore store, Action<ServiceCollection>? configure = null)

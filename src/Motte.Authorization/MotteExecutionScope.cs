@@ -42,6 +42,42 @@ public sealed class MotteExecutionScope(
         }
     }
 
+    /// <inheritdoc />
+    public async ValueTask RunAsync(
+        MotteExecutionPrincipal principal,
+        long? tenantId,
+        Func<IServiceProvider, CancellationToken, ValueTask> action,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        var tenant = await ResolveTenantAsync(principal, tenantId, cancellationToken).ConfigureAwait(false);
+        using (executionContext.Set(principal))
+        using (currentTenant.Change(tenant))
+        {
+            // Inside the tenant, not outside it: the scope is where the ORM gets built, and that is the
+            // moment a per-tenant database is chosen.
+            using var scope = services.CreateScope();
+            await action(scope.ServiceProvider, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<T> RunAsync<T>(
+        MotteExecutionPrincipal principal,
+        long? tenantId,
+        Func<IServiceProvider, CancellationToken, ValueTask<T>> action,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        var tenant = await ResolveTenantAsync(principal, tenantId, cancellationToken).ConfigureAwait(false);
+        using (executionContext.Set(principal))
+        using (currentTenant.Change(tenant))
+        {
+            using var scope = services.CreateScope();
+            return await action(scope.ServiceProvider, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     async Task<TenantInfo?> ResolveTenantAsync(
         MotteExecutionPrincipal principal,
         long? tenantId,

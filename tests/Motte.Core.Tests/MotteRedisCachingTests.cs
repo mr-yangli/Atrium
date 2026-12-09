@@ -119,25 +119,30 @@ public sealed class MotteRedisCachingTests
         var granted = new HashSet<string>(StringComparer.Ordinal) { "Docs.Write" };
         var token = TestContext.Current.CancellationToken;
 
-        // What the checker does: read the epoch, then read and later write under that same epoch.
-        var observedEpoch = await firstPermission.GetEpochAsync(1, token);
+        // What the checker does: read the state token, then read and later write under that same token.
+        // Deliberately GetStateAsync rather than the tenant epoch alone, because that is the space the
+        // production keys live in and this test is about those keys being visible across two nodes.
+        var observedEpoch = await firstPermission.GetStateAsync(1, "user-7", token);
         await firstPermission.SetAsync(1, "user-7", observedEpoch, granted, token);
 
         Assert.Equal(
             granted,
-            await secondPermission.GetAsync(1, "user-7", await secondPermission.GetEpochAsync(1, token), token));
+            await secondPermission.GetAsync(
+                1, "user-7", await secondPermission.GetStateAsync(1, "user-7", token), token));
 
         await secondPermission.InvalidateTenantAsync(1, token);
 
         // The node that cached the decision must not keep serving it after another node revoked it.
         Assert.Null(
-            await firstPermission.GetAsync(1, "user-7", await firstPermission.GetEpochAsync(1, token), token));
+            await firstPermission.GetAsync(
+                1, "user-7", await firstPermission.GetStateAsync(1, "user-7", token), token));
 
         // And the decision computed against the pre-revocation state, arriving late, must stay invisible
         // rather than resurrect the revoked grant for a whole cache lifetime.
         await firstPermission.SetAsync(1, "user-7", observedEpoch, granted, token);
         Assert.Null(
-            await firstPermission.GetAsync(1, "user-7", await firstPermission.GetEpochAsync(1, token), token));
+            await firstPermission.GetAsync(
+                1, "user-7", await firstPermission.GetStateAsync(1, "user-7", token), token));
     }
 
     [Fact]

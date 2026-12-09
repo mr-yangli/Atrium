@@ -82,6 +82,13 @@ public sealed class MottePermissionChecker(
         var userId = currentUser.IsAuthenticated ? currentUser.Id : null;
         var tenantId = currentTenant.Id;
 
+        // An authenticated subject with no identifier must not reach the shared cache: the key without a
+        // user segment is the anonymous one, so whatever its providers granted would answer every anonymous
+        // caller in that tenant until the epoch moved, and no per-user invalidation could reach it again.
+        // The framework's own issuer always writes a subject, so this is a host-supplied token's shape; the
+        // answer for it is an uncached evaluation, never a misfiled cached one.
+        var cacheable = !currentUser.IsAuthenticated || userId is not null;
+
         // One request asks several questions (the endpoint policy, then a check inside the service), and
         // each one used to cost two cache round trips. The answer is therefore kept for the scope, keyed on
         // the invalidation count: a grant written during the request, by this scope or any other, makes the
@@ -96,13 +103,18 @@ public sealed class MottePermissionChecker(
             return _remembered;
         }
 
-        // The epoch is read once and reused for the write below, so a revocation that lands while this
-        // evaluation is running cannot be undone by the answer that was computed against the old state.
-        var epoch = await cache.GetEpochAsync(tenantId, cancellationToken).ConfigureAwait(false);
-        var cached = await cache.GetAsync(tenantId, userId, epoch, cancellationToken).ConfigureAwait(false);
-        if (cached is not null)
+        // The state token is read once and reused for the write below, so a revocation that lands while the
+        // evaluation is running cannot be undone by the answer computed against the old state. It carries
+        // both counters — the tenant's epoch and this subject's generation — because either can move alone.
+        long cacheState = 0;
+        if (cacheable)
         {
-            return Remember(cached, tenantId, userId, mark);
+            cacheState = await cache.GetStateAsync(tenantId, userId, cancellationToken).ConfigureAwait(false);
+            var cached = await cache.GetAsync(tenantId, userId, cacheState, cancellationToken).ConfigureAwait(false);
+            if (cached is not null)
+            {
+                return Remember(cached, tenantId, userId, mark);
+            }
         }
 
         // The whole defined catalog is evaluated once per subject so the cached answer does not depend
@@ -148,7 +160,11 @@ public sealed class MottePermissionChecker(
             granted.ExceptWith(denied);
         }
 
-        await cache.SetAsync(tenantId, userId, epoch, granted, cancellationToken).ConfigureAwait(false);
+        if (cacheable)
+        {
+            await cache.SetAsync(tenantId, userId, cacheState, granted, cancellationToken).ConfigureAwait(false);
+        }
+
         return Remember(granted, tenantId, userId, mark);
     }
 

@@ -114,16 +114,21 @@ public sealed class HttpContextCurrentUser : ICurrentUser
     /// <remarks>
     /// Cached per principal. Identity facts are read many times per request (every audited column stamps
     /// the subject, every permission check reads roles), and collecting the authenticated identities built
-    /// a new list on each read. The cache is keyed on the principal object plus its identity count: a
-    /// request replaces its principal by assignment, and multi-scheme authentication can also append an
-    /// identity to the same object, so the reference alone would hide the second scheme for the rest of the
-    /// request. Claims added to an existing identity stay visible because the instances are shared.
+    /// a new list on each read. The cache is keyed on the request principal object, its identity count, and
+    /// the execution principal: a request replaces its principal by assignment, multi-scheme authentication
+    /// can append an identity to the same object, and a host-declared execution principal comes and goes
+    /// inside one request. Keying on the request alone pinned whichever subject was in force at the first
+    /// read for the rest of the scope, so a job's identity kept answering permission checks and stamping
+    /// audit columns after its own scope had ended. Claims added to an existing identity stay visible
+    /// because the instances are shared.
     /// </remarks>
     IReadOnlyList<ClaimsIdentity> AuthenticatedIdentities()
     {
         var principal = _httpContextAccessor.HttpContext?.User;
+        var executionIdentity = _executionContext.Identity;
         if (_resolved
             && ReferenceEquals(principal, _cachedPrincipal)
+            && ReferenceEquals(executionIdentity, _cachedExecutionIdentity)
             && (principal is null || principal.Identities.Count() == _cachedIdentityCount))
         {
             return _cachedIdentities;
@@ -131,6 +136,7 @@ public sealed class HttpContextCurrentUser : ICurrentUser
 
         _resolved = true;
         _cachedPrincipal = principal;
+        _cachedExecutionIdentity = executionIdentity;
         _cachedIdentityCount = principal?.Identities.Count() ?? 0;
         if (principal is not null)
         {
@@ -150,12 +156,12 @@ public sealed class HttpContextCurrentUser : ICurrentUser
             }
         }
 
-        // No authenticated request identity: the execution principal host code declared stands in, and it is
-        // built once when set rather than once per read.
-        var executionIdentity = _executionContext.Identity;
-        if (!ReferenceEquals(executionIdentity, _cachedExecutionIdentity))
+        // No authenticated request identity: the execution principal host code declared stands in, and its
+        // one-element list is built when that principal changes rather than on every read — a request that
+        // replaces its User many times must not rebuild a list for a principal that never moved.
+        if (!ReferenceEquals(executionIdentity, _executionIdentitiesFor))
         {
-            _cachedExecutionIdentity = executionIdentity;
+            _executionIdentitiesFor = executionIdentity;
             _executionIdentities = executionIdentity is null ? NoIdentities : [executionIdentity];
         }
 
@@ -168,5 +174,6 @@ public sealed class HttpContextCurrentUser : ICurrentUser
     int _cachedIdentityCount;
     IReadOnlyList<ClaimsIdentity> _cachedIdentities = NoIdentities;
     ClaimsIdentity? _cachedExecutionIdentity;
+    ClaimsIdentity? _executionIdentitiesFor;
     IReadOnlyList<ClaimsIdentity> _executionIdentities = NoIdentities;
 }
